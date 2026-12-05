@@ -99,6 +99,11 @@
      </column>
      <column>
       <property name="text">
+       <string>Pago</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
        <string>Detalle</string>
       </property>
      </column>

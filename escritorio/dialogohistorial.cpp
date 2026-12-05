@@ -7,19 +7,21 @@
 
 #include <QCalendarWidget>
 #include <QHeaderView>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTreeWidget>
 #include <tuple>
 
 namespace {
-enum ColumnaArbol { ColFecha, ColTipo, ColDetalle, ColTotal, ColEstado };
+enum ColumnaArbol { ColFecha, ColTipo, ColPago, ColDetalle, ColTotal, ColEstado };
 constexpr int ROL_ID = Qt::UserRole + 1;    // el id de la venta/compra, en las filas de arriba
 
+// Con el idioma del sistema, como Reportes: QDateTime::toString(formato) usa siempre el inglés («Thu»)
 QString fechaTexto(const QString& iso, const QString& formato)
 {
     const QDateTime f = QDateTime::fromString(iso, Qt::ISODate);
-    return f.isValid() ? f.toString(formato) : iso;
+    return f.isValid() ? QLocale().toString(f, formato) : iso;
 }
 }
 
@@ -41,6 +43,7 @@ DialogoHistorial::DialogoHistorial(Stock& stock, QWidget* parent)
     cabecera->setSectionResizeMode(ColDetalle, QHeaderView::Stretch);
     ui->arbol->setColumnWidth(ColFecha, 190);
     ui->arbol->setColumnWidth(ColTipo, 90);
+    ui->arbol->setColumnWidth(ColPago, 120);
     ui->arbol->setColumnWidth(ColTotal, 110);
     ui->arbol->setColumnWidth(ColEstado, 170);
     ui->btnAnular->setIcon(tema::icono(QStringLiteral("deshacer")));
@@ -107,10 +110,16 @@ void DialogoHistorial::cargar()
         for (const ItemOperacion& i : o.items) productos << QStringLiteral("%1 ×%2").arg(i.nombre).arg(i.cantidad);
         QStringList detalle{productos.join(QStringLiteral(", "))};
         if (!o.cliente.isEmpty()) detalle << tr("Cliente: %1").arg(o.cliente);
-        if (!o.medioPago.isEmpty()) detalle << o.medioPago;
         auto* fila = new QTreeWidgetItem(ui->arbol);
         fila->setText(ColFecha, fechaTexto(o.fecha, QStringLiteral("ddd dd/MM/yyyy HH:mm")));
         fila->setText(ColTipo, venta ? tr("Venta") : tr("Compra"));
+        // El medio de pago en su propia columna, para verlo de un vistazo; en una venta sin él, que se note
+        if (!o.medioPago.isEmpty()) {
+            fila->setText(ColPago, o.medioPago);
+        } else if (venta) {
+            fila->setText(ColPago, tr("Sin indicar"));
+            fila->setForeground(ColPago, apagado);
+        }
         fila->setText(ColDetalle, detalle.join(QStringLiteral(" · ")));
         fila->setToolTip(ColDetalle, detalle.join(QLatin1Char('\n')));
         fila->setText(ColTotal, venta || o.total > 0 ? formatearPrecio(o.total) : QString());

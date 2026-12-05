@@ -25,6 +25,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollBar>
@@ -254,6 +255,7 @@ private slots:
                 d->fijarCantidad(0, 2);
                 d->fijarCantidad(1, 3);
                 QCOMPARE(d->total(), 2 * 1000.0 + 3 * 1010.0);               // la suma de los importes
+                d->fijarDatosVenta({"Efectivo", "", 0});                     // con medio de pago: no pregunta nada
                 d->accept();
             } else if (auto* m = qobject_cast<QMessageBox*>(ventana)) {
                 QVERIFY(m->text().contains("$ 5.030"));                      // el cartel final muestra el total
@@ -307,7 +309,7 @@ private slots:
         w->tabla()->scrollTo(w->tabla()->model()->index(150, 0), QAbstractItemView::PositionAtTop);
         const qint64 primera = w->idPrimeraFilaVisible();
         Conductor c([&](QWidget* ventana) {
-            if (auto* d = qobject_cast<DialogoOperacion*>(ventana)) d->accept();
+            if (auto* d = qobject_cast<DialogoOperacion*>(ventana)) { d->fijarDatosVenta({"Efectivo", "", 0}); d->accept(); }
             else cerrarCualquierMensaje(ventana);
         });
         w->venta();
@@ -928,9 +930,12 @@ private slots:
     void enterSinElegirDeLaListaTambienAgrega()
     {
         DialogoOperacion d(TipoOperacion::Venta, stock_->listar(), {});
+        d.fijarDatosVenta({"Efectivo", "", 0});
         auto* buscador = escribirEnBuscador(d, "producto 007");
         QTest::keyClick(buscador, Qt::Key_Return);                        // lista abierta pero sin nada marcado
         QTest::qWait(30);
+        QVERIFY(d.isVisible());                                           // 2.12.0: el Enter agrega, no confirma la venta
+        QVERIFY(d.result() != QDialog::Accepted);
         QCOMPARE(d.cantidadDeLineas(), 1);
         QCOMPARE(d.lineas().first().cantidad, 1);
     }
@@ -1129,7 +1134,9 @@ private slots:
         DialogoHistorial d(*stock_);
         QCOMPARE(d.arbol()->topLevelItemCount(), 2);
         QCOMPARE(d.arbol()->topLevelItem(0)->text(1), QString("Venta"));               // la más nueva arriba
-        QVERIFY(d.arbol()->topLevelItem(0)->text(2).contains("Ana"));
+        QCOMPARE(d.arbol()->topLevelItem(0)->text(2), QString("Efectivo"));            // el medio de pago, en su columna
+        QVERIFY(d.arbol()->topLevelItem(0)->text(3).contains("Ana"));
+        QVERIFY(d.arbol()->topLevelItem(1)->text(2).isEmpty());                       // la compra no lleva
         QCOMPARE(d.arbol()->topLevelItem(0)->childCount(), 1);                        // el detalle
         d.elegirTipo(2);
         QCOMPARE(d.arbol()->topLevelItemCount(), 1);
@@ -1151,7 +1158,7 @@ private slots:
         QCOMPARE(preguntas, 1);
         QVERIFY(d.huboCambios());
         QCOMPARE(stock_->obtener(id(0))->cantidad, antes + 3);                        // volvió al stock
-        QVERIFY(d.arbol()->topLevelItem(0)->text(4).startsWith("Anulada"));
+        QVERIFY(d.arbol()->topLevelItem(0)->text(5).startsWith("Anulada"));
         QVERIFY(d.textoResumen().contains("1 anulada"));
         d.elegir(0);
         QVERIFY(!d.findChild<QPushButton*>("btnAnular")->isEnabled());               // ya está anulada
@@ -1249,6 +1256,56 @@ private slots:
         QCOMPARE(venta.datosVenta().descuento, 0.0);
     }
 
+    // ---------------------------------------------------------------- 2.12.0: pedidos de la tía (27/11 y 30/11)
+    void elHistorialEscribeLosDiasEnElIdiomaDelSistemaYMarcaLasVentasSinMedio()
+    {
+        const QLocale antes;
+        QLocale::setDefault(QLocale(QLocale::Spanish, QLocale::Argentina));
+        QVERIFY(stock_->registrarOperacion(TipoOperacion::Venta, {{id(0), 1, QString(), 1000}}).ok);   // sin medio de pago
+        DialogoHistorial d(*stock_);
+        QLocale::setDefault(antes);
+        const QString dia = QLocale(QLocale::Spanish, QLocale::Argentina).toString(QDate::currentDate(), "ddd");
+        QVERIFY2(d.arbol()->topLevelItem(0)->text(0).startsWith(dia), qPrintable(d.arbol()->topLevelItem(0)->text(0)));
+        QCOMPARE(d.arbol()->topLevelItem(0)->text(2), QString("Sin indicar"));
+    }
+
+    void confirmarUnaVentaSinMedioDePagoLoRecuerda()
+    {
+        DialogoOperacion d(TipoOperacion::Venta, stock_->listar(), {id(0)});
+        QString boton = "Elegirlo";
+        int avisos = 0;
+        Conductor c([&](QWidget* w) {
+            auto* m = qobject_cast<QMessageBox*>(w);
+            if (!m) return;
+            ++avisos;
+            for (QAbstractButton* b : m->buttons()) if (b->text() == boton) { b->click(); return; }
+        });
+        d.accept();                                                                  // «Elegirlo»: vuelve a la venta
+        QCOMPARE(avisos, 1);
+        QVERIFY(d.result() != QDialog::Accepted);
+        boton = "Confirmar sin medio de pago";
+        d.accept();                                                                  // sigue siendo opcional
+        QCOMPARE(avisos, 2);
+        QVERIFY(d.result() == QDialog::Accepted);
+        DialogoOperacion conMedio(TipoOperacion::Venta, stock_->listar(), {id(0)});
+        conMedio.fijarDatosVenta({"Transferencia", "", 0});
+        conMedio.accept();                                                           // con medio de pago no pregunta
+        QCOMPARE(avisos, 2);
+        QVERIFY(conMedio.result() == QDialog::Accepted);
+        DialogoOperacion compra(TipoOperacion::Compra, stock_->listar(), {id(0)});
+        compra.accept();                                                             // la compra tampoco
+        QCOMPARE(avisos, 2);
+        QVERIFY(compra.result() == QDialog::Accepted);
+    }
+
+    void lasNotasDelProductoSeVenEnLaVenta()
+    {
+        Producto p = *stock_->obtener(id(0));
+        p.notas = "En consignación";
+        QVERIFY(stock_->actualizar(p).ok);
+        DialogoOperacion d(TipoOperacion::Venta, stock_->listar(), {id(0)});
+        QVERIFY(d.findChild<QTableWidget*>("tablaLineas")->item(0, 0)->toolTip().contains("En consignación"));
+    }
 };
 
 QTEST_MAIN(TstVentana)

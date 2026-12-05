@@ -3,6 +3,21 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.12.0 (03/12/2026)
+- Historial: los días se ven en español («jue 03/12/2026»), como en Reportes.
+- Historial: el medio de pago (efectivo, transferencia, tarjeta…) tiene su propia columna, «Pago». Las ventas
+  en las que no se eligió dicen «Sin indicar».
+- En la venta, si no elegiste el medio de pago, al confirmar te lo recuerda. Podés elegirlo o confirmar igual.
+- Arreglado: en la venta, escribir un producto en el buscador (o leerlo con el lector de códigos) y apretar
+  Enter confirmaba la venta enseguida, sin dejar agregar más productos ni elegir el medio de pago. Ahora el Enter
+  solo agrega el producto; la venta se confirma con el botón.
+- En la venta, al dejar el mouse sobre un producto se ven también sus notas.
+- Recordá: las notas de cada producto se pueden ver en la tabla con ☰ → «Columnas de la tabla…» → «Notas».
+- [Sebastián] Solo cambia la PC: el celular sigue igual y la base no cambia (se puede actualizar sin el celular).
+  Historial: fechaTexto usa QLocale() (QDateTime::toString(formato) siempre es en inglés); columna ColPago
+  nueva, así que Detalle/Total/Estado se corren un lugar. DialogoOperacion::keyPressEvent frena el Enter que el
+  QLineEdit del buscador dejaba pasar a QDialog (botón por defecto = Confirmar).
+
 ## 2.11.0 (27/11/2026)
 - En la venta, además del descuento, se puede cargar un recargo (por ejemplo, por pagar con tarjeta).
 - El descuento y el recargo se pueden poner en pesos o en porcentaje. El porcentaje se calcula sobre el subtotal

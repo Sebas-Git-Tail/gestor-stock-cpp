@@ -7,6 +7,7 @@
 #include <QCompleter>
 #include <QDoubleSpinBox>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -88,10 +89,11 @@ DialogoOperacion::DialogoOperacion(TipoOperacion tipo, const QList<Producto>& pr
     connect(ui->inputBuscarProducto, &QLineEdit::returnPressed, this, &DialogoOperacion::agregarDesdeBuscador);
     connect(ui->btnQuitarLinea, &QPushButton::clicked, this, &DialogoOperacion::quitarLinea);
 
-    // Venta: medio de pago, cliente, descuento y recargo, todo opcional. Descuento y recargo, en pesos o en %
+    // Venta: medio de pago, cliente, descuento y recargo, todo opcional. Descuento y recargo, en pesos o en %.
+    // El medio de pago se puede dejar vacío, pero al confirmar se recuerda (ver accept)
     ui->comboMedioPago->addItem(QString());
     ui->comboMedioPago->addItems(mediosDePago());
-    ui->comboMedioPago->lineEdit()->setPlaceholderText(tr("(opcional)"));
+    ui->comboMedioPago->lineEdit()->setPlaceholderText(tr("¿Cómo te pagaron?"));
     for (auto [spin, combo] : {std::pair{ui->spinDescuento, ui->comboTipoDescuento}, std::pair{ui->spinRecargo, ui->comboTipoRecargo}}) {
         combo->addItems({tr("en pesos"), tr("en %")});
         connect(spin, &QDoubleSpinBox::valueChanged, this, [this](double) { recalcular(); });
@@ -163,6 +165,7 @@ void DialogoOperacion::agregarProducto(qint64 id)
     QStringList detalle;
     if (!p.categoria.isEmpty()) detalle << p.categoria;
     if (!p.proveedor.isEmpty()) detalle << tr("Proveedor: %1").arg(p.proveedor);
+    if (!p.notas.isEmpty()) detalle << tr("Notas: %1").arg(p.notas);   // lo que se anota en «Notas» al editar
     nombre->setToolTip(detalle.join(QStringLiteral("\n")));
     tabla->setItem(fila, ColProducto, nombre);
 
@@ -365,6 +368,18 @@ void DialogoOperacion::agregarDesdeBuscador()
     agregarDesdeTexto(ui->inputBuscarProducto->text());
 }
 
+// El QLineEdit del buscador avisa returnPressed (agrega el producto) pero deja pasar la tecla, y QDialog la
+// tomaba como «Confirmar»: escribir un producto (o leerlo con el lector USB) y dar Enter cerraba la venta en el
+// acto, con cantidad 1 y sin medio de pago. Acá se frena; en el resto de los campos el Enter sigue confirmando.
+void DialogoOperacion::keyPressEvent(QKeyEvent* e)
+{
+    if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && focusWidget() == ui->inputBuscarProducto) {
+        e->accept();
+        return;
+    }
+    QDialog::keyPressEvent(e);
+}
+
 void DialogoOperacion::accept()
 {
     if (ui->tablaLineas->rowCount() == 0) {
@@ -379,6 +394,22 @@ void DialogoOperacion::accept()
         QMessageBox::warning(this, windowTitle(),
                              tr("No hay stock de:\n• %1\n\nQuitalos de la lista para continuar.").arg(sinStock.join(QStringLiteral("\n• "))));
         return;
+    }
+    // Pedido de la tía (30/11): «no siempre aparece en qué forma se hizo el cobro». El campo sigue siendo
+    // opcional, pero si quedó vacío se pregunta antes de confirmar. Cerrar el aviso sin elegir vuelve a la venta.
+    if (venta_ && datosVenta().medioPago.isEmpty()) {
+        QMessageBox aviso(QMessageBox::Question, windowTitle(),
+                          tr("No elegiste el medio de pago (efectivo, transferencia, tarjeta…)."), QMessageBox::NoButton, this);
+        aviso.setInformativeText(tr("Si lo elegís, después lo vas a ver en el Historial."));
+        QPushButton* elegir = aviso.addButton(tr("Elegirlo"), QMessageBox::RejectRole);
+        QPushButton* sinMedio = aviso.addButton(tr("Confirmar sin medio de pago"), QMessageBox::AcceptRole);
+        aviso.setDefaultButton(elegir);
+        aviso.exec();
+        if (aviso.clickedButton() != sinMedio) {
+            ui->comboMedioPago->setFocus();
+            ui->comboMedioPago->showPopup();
+            return;
+        }
     }
     QDialog::accept();
 }

@@ -41,6 +41,9 @@ public:
     void agregarDesdeTexto(const QString& texto);
     void fijarDatosVenta(const DatosVenta& d);
 
+protected:
+    void keyPressEvent(QKeyEvent* e) override;   // el Enter del buscador no confirma
+
 private:
     int filaDe(qint64 id) const;
     QSpinBox* spinCantidad(int fila) const;
