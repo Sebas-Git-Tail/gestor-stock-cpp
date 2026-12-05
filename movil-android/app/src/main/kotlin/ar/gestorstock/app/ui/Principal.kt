@@ -59,7 +59,7 @@ fun PantallaPrincipal(c: Controlador, puntoMenu: Boolean, alAbrirMenu: () -> Uni
     fun escanear() = Escaner.escanear(actividad, { codigo ->
         if (c.idPorCodigo(codigo) == 0L && c.buscarProductos(codigo).isEmpty()) codigoNuevo = codigo
         else c.fijarBusqueda(codigo)
-    }, { e -> c.avisar("No se pudo leer el código: $e") })
+    }, c::avisar)
 
     Column(Modifier.fillMaxSize().imePadding()) {
         // ---- barra con el buscador
@@ -142,10 +142,11 @@ fun DialogoCodigoNuevo(codigo: String, alCrear: () -> Unit, alCancelar: () -> Un
 
 /** Botón común (no destacado). */
 @Composable
-fun BotonClaro(texto: String, modifier: Modifier = Modifier, habilitado: Boolean = true, alTocar: () -> Unit) {
+fun BotonClaro(texto: String, modifier: Modifier = Modifier, habilitado: Boolean = true, tamano: Int = 14, alTocar: () -> Unit) {
     FilledTonalButton(alTocar, modifier.height(48.dp), enabled = habilitado, shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.filledTonalButtonColors(containerColor = colores.acentoSuave, contentColor = colores.azul)) {
-        Text(texto)
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = colores.acentoSuave, contentColor = colores.azul),
+        contentPadding = PaddingValues(horizontal = 12.dp)) {
+        Text(texto, fontSize = tamano.sp)
     }
 }
 

@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,7 +87,9 @@ fun PantallaColumnas(c: Controlador, alVolver: () -> Unit) {
                     dialogo = ""
                     mostrar(if (agregando) c.agregarColumna(nombre, tipo) else c.renombrarColumna(col?.id ?: 0, nombre))
                 }, alCancelar = { dialogo = "" }) {
-                CampoTexto(nombre, { nombre = it }, Modifier.fillMaxWidth(), ayuda = "Nombre")
+                val foco = remember { FocusRequester() }
+                CampoTexto(nombre, { nombre = it }, Modifier.fillMaxWidth(), ayuda = "Nombre", foco = foco)
+                LaunchedEffect(Unit) { foco.requestFocus() }
                 if (agregando) Combo(TIPOS, tipo, { tipo = it }, Modifier.fillMaxWidth())
             }
         }

@@ -20,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -89,9 +91,10 @@ fun CampoTexto(
     centrado: Boolean = false,
     tamano: Int = 16,
     lineas: Int = 1,
+    foco: FocusRequester? = null,
 ) {
     OutlinedTextField(
-        valor, alCambiar, modifier,
+        valor, alCambiar, if (foco != null) modifier.focusRequester(foco) else modifier,
         label = if (etiqueta.isNotEmpty()) ({ Text(etiqueta) }) else null,
         placeholder = if (ayuda.isNotEmpty()) ({ Text(ayuda, color = colores.tintaApagada, fontSize = tamano.sp,
             modifier = if (centrado) Modifier.fillMaxWidth() else Modifier, textAlign = if (centrado) TextAlign.Center else null) }) else null,

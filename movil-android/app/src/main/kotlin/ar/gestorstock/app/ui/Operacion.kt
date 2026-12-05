@@ -117,7 +117,7 @@ fun PantallaOperacion(c: Controlador, e: EstadoOperacion, alVolver: () -> Unit, 
             0 -> codigoNuevo = codigo
             else -> buscar(codigo)
         }
-    }, { err -> c.avisar("No se pudo leer el código: $err") })
+    }, c::avisar)
 
     fun confirmar() {
         val r = c.registrarOperacion(venta, e.lineas.map { LineaPantalla(it.id, it.cantidad, it.presentacion, it.precio) },
@@ -218,10 +218,10 @@ private fun TarjetaLinea(c: Controlador, e: EstadoOperacion, i: Int, l: LineaArm
             IconButton({ e.lineas.removeAt(i) }) { Icon(Icons.Filled.Close, "Quitar", tint = colores.tintaSecundaria) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BotonClaro("-", Modifier.width(52.dp), habilitado = l.cantidad > 1) { cambiar(l.copy(cantidad = l.cantidad - 1)) }
+            BotonClaro("−", Modifier.width(56.dp), habilitado = l.cantidad > 1, tamano = 22) { cambiar(l.copy(cantidad = l.cantidad - 1)) }
             Text(l.cantidad.toString(), Modifier.widthIn(min = 48.dp), textAlign = TextAlign.Center, fontSize = 20.sp,
                 fontWeight = FontWeight.Bold, color = colores.tinta)
-            BotonClaro("+", Modifier.width(52.dp)) { cambiar(l.copy(cantidad = l.cantidad + 1)) }
+            BotonClaro("+", Modifier.width(56.dp), tamano = 22) { cambiar(l.copy(cantidad = l.cantidad + 1)) }
             Spacer(Modifier.weight(1f))
             CampoTexto(l.precio, { cambiar(l.copy(precio = it)) }, Modifier.width(130.dp),
                 ayuda = if (e.venta) "Precio" else "Costo c/u", teclado = KeyboardType.Decimal)
