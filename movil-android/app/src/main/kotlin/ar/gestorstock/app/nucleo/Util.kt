@@ -19,7 +19,16 @@ enum class EstadoVencimiento { Ninguno, Ok, PorVencer, Vencido }
 /** QString::simplified: sin espacios a los costados y los de adentro, de a uno. */
 fun String.simplificado() = trim().replace(Regex("""\s+"""), " ")
 
-fun aCentavos(x: Double) = round(x * 100.0) / 100.0
+/** std::round de C++: los empates se alejan del cero (kotlin.math.round los lleva al par: 12,5 -> 12). */
+fun redondearComoC(x: Double): Double {
+    if (x.isNaN() || x.isInfinite()) return x
+    val a = kotlin.math.abs(x)
+    val piso = floor(a)
+    val r = if (a - piso >= 0.5) piso + 1.0 else piso
+    return if (x < 0) -r else r
+}
+
+fun aCentavos(x: Double) = redondearComoC(x * 100.0) / 100.0
 
 // ------------------------------------------------------------------ números
 

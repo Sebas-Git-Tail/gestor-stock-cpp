@@ -45,6 +45,8 @@ android {
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // bouncycastle y jspecify traen el mismo manifiesto OSGi (no se usa en Android)
+        resources.excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
     }
     // NOVEDADES.md de la raíz va en assets/ (comun-android/soporte/Novedades lo lee de ahí)
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/novedades"))

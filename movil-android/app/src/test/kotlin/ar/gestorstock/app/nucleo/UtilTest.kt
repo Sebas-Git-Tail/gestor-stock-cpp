@@ -163,4 +163,13 @@ class UtilTest {
         assertEquals("﻿Código;Nombre;Categoría;Proveedor;Cantidad;Precios;Medida bolsa;Vencimiento;Stock mínimo;Notas;Llega\n" +
             "A1;\"Avena; fina\";;;3;500 g: 4000 | 1500.5;;;0;;01/11/2026\n", csv)
     }
+
+    @Test fun redondeaComoStdRound() {
+        assertEquals(2.0, redondearComoC(1.5), 0.0)
+        assertEquals(3.0, redondearComoC(2.5), 0.0)
+        assertEquals(-3.0, redondearComoC(-2.5), 0.0)
+        assertEquals(0.0, redondearComoC(0.49999999999999994), 0.0)
+        assertEquals(0.13, aCentavos(0.125), 0.0)
+        assertEquals(125.13, montoEnPesos(12.5, true, 1001.0), 0.0)
+    }
 }

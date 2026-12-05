@@ -2,7 +2,6 @@
 package ar.gestorstock.app.nucleo
 
 import java.time.LocalDate
-import kotlin.math.round
 
 data class Precio(val presentacion: String = "", val precio: Double = 0.0)
 
@@ -81,7 +80,7 @@ data class DatosVenta(
 
 /** Un descuento o recargo en pesos (a centavos). En porcentaje, sobre el subtotal. */
 fun montoEnPesos(valor: Double, enPorcentaje: Boolean, subtotal: Double) =
-    round((if (enPorcentaje) subtotal * valor / 100.0 else valor) * 100.0) / 100.0
+    redondearComoC((if (enPorcentaje) subtotal * valor / 100.0 else valor) * 100.0) / 100.0
 
 val MEDIOS_DE_PAGO = listOf("Efectivo", "Transferencia", "Débito", "Crédito", "Mercado Pago")
 

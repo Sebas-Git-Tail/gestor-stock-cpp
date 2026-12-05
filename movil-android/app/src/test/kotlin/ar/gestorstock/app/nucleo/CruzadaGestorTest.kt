@@ -303,6 +303,24 @@ class CruzadaGestorTest {
         assertEquals(3 + 4 + 5, e.cel.operaciones().sumOf { o -> o.items.sumOf { it.cantidad } })
     }
 
+    @Test fun elDescuentoEnPorcentajeRedondeaIgualQueLaPc() {
+        // 12,5 % de $ 1001 = 125,125: std::round lo lleva a 125,13 (kotlin.math.round daría 125,12)
+        val e = Escenario()
+        e.pc.crear(prod("Yerba", 10, precios = listOf(Precio("", 1001.0))))
+        e.emparejar()
+        val idPc = e.pc.id("Yerba"); val idCel = e.porNombre("Yerba").id
+        e.pc.vender(Triple(idPc, 1, 1001.0), datos = JSONObject().put("desc", 12.5).put("descPct", true))
+        val r = e.cel.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(idCel, 1, "", 1001.0)),
+            DatosVenta(descuento = 12.5, descuentoEnPorcentaje = true))
+        assertTrue(r.ok)
+        assertEquals(875.87, r.total, 0.0)
+        assertTrue(e.sincronizar().ok)
+        val ops = e.cel.operaciones()
+        assertEquals(2, ops.size)
+        for (o in ops) { assertEquals(875.87, o.total, 0.0); assertEquals(125.13, o.descuento, 0.0) }
+        e.iguales()
+    }
+
     @Test fun venderLoMismoEnLosDosLadosYCorreccionesManuales() {
         val e = Escenario()
         e.pc.crear(prod("Avena", 1, precios = listOf(Precio("", 100.0))))
