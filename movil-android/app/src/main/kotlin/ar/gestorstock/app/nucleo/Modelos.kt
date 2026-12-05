@@ -1,0 +1,136 @@
+// Los datos del gestor (lo mismo que nucleo/modelos.h de la PC).
+package ar.gestorstock.app.nucleo
+
+import java.time.LocalDate
+import kotlin.math.round
+
+data class Precio(val presentacion: String = "", val precio: Double = 0.0)
+
+/** Qué clase de dato guarda una columna. Las propias: Texto, Numero o Fecha; Entero y Precios son del programa. */
+enum class TipoColumna(val texto: String, val nombre: String) {
+    Texto("texto", "Texto"), Numero("numero", "Número"), Fecha("fecha", "Fecha"),
+    Entero("entero", "Número entero"), Precios("precios", "Precios");
+
+    companion object {
+        /** Como se guarda en la base y viaja al sincronizar; lo desconocido es Texto. */
+        fun deTexto(s: String) = entries.firstOrNull { it.texto == s } ?: Texto
+    }
+}
+
+// Claves de las columnas que trae el programa
+const val CLAVE_CODIGO = "codigo"
+const val CLAVE_NOMBRE = "nombre"
+const val CLAVE_PRECIOS = "precios"
+const val CLAVE_CATEGORIA = "categoria"
+const val CLAVE_PROVEEDOR = "proveedor"
+const val CLAVE_CANTIDAD = "cantidad"
+const val CLAVE_MEDIDA = "medida_bolsa"
+const val CLAVE_VENCIMIENTO = "vencimiento"
+const val CLAVE_STOCK_MIN = "stock_minimo"
+const val CLAVE_NOTAS = "notas"
+
+/** «Ganancia %»: columna propia (Número) con este uuid fijo, el mismo en todos los dispositivos. */
+const val UUID_COLUMNA_GANANCIA = "col-ganancia"
+
+data class Columna(
+    val id: Long = 0,
+    val uuid: String = "",
+    val clave: String = "",            // las del programa: "nombre", "codigo"...; vacío = propia
+    val nombre: String = "",
+    val tipo: TipoColumna = TipoColumna.Texto,
+    val orden: Int = 0,
+    val visible: Boolean = true,
+) {
+    val propia get() = clave.isEmpty()
+    /** Sin estas tres no se puede vender, comprar ni buscar: no se pueden eliminar. */
+    val esencial get() = clave == CLAVE_NOMBRE || clave == CLAVE_CANTIDAD || clave == CLAVE_PRECIOS
+}
+
+data class Producto(
+    val id: Long = 0,
+    val uuid: String = "",
+    val codigo: String = "",
+    val nombre: String = "",
+    val categoria: String = "",
+    val cantidad: Int = 0,
+    val stockMinimo: Int = 0,
+    val proveedor: String = "",
+    val vencimiento: String = "",      // "AAAA-MM-DD" o vacío
+    val medidaBolsa: String = "",
+    val notas: String = "",
+    val precios: List<Precio> = emptyList(),
+    val extra: Map<String, String> = emptyMap(),   // uuid de la columna propia -> valor como se guarda
+)
+
+enum class TipoOperacion { Venta, Compra }
+
+data class LineaOperacion(val productoId: Long, val cantidad: Int, val presentacion: String = "", val precioUnitario: Double = 0.0)
+
+data class ItemOperacion(val productoId: Long, val nombre: String, val presentacion: String, val cantidad: Int,
+                         val precioUnitario: Double, val productoUuid: String)
+
+/** Lo opcional de una venta: medio de pago, cliente, descuento y recargo (en pesos o en % del subtotal). */
+data class DatosVenta(
+    val medioPago: String = "",
+    val cliente: String = "",
+    val descuento: Double = 0.0,
+    val descuentoEnPorcentaje: Boolean = false,
+    val recargo: Double = 0.0,
+    val recargoEnPorcentaje: Boolean = false,
+)
+
+/** Un descuento o recargo en pesos (a centavos). En porcentaje, sobre el subtotal. */
+fun montoEnPesos(valor: Double, enPorcentaje: Boolean, subtotal: Double) =
+    round((if (enPorcentaje) subtotal * valor / 100.0 else valor) * 100.0) / 100.0
+
+val MEDIOS_DE_PAGO = listOf("Efectivo", "Transferencia", "Débito", "Crédito", "Mercado Pago")
+
+data class Operacion(
+    val id: Long,
+    val uuid: String,
+    val tipo: TipoOperacion,
+    val fecha: String,
+    val total: Double,
+    val anulada: String,
+    val medioPago: String,
+    val cliente: String,
+    val descuento: Double,
+    val recargo: Double,
+    val items: List<ItemOperacion>,
+) {
+    val estaAnulada get() = anulada.isNotEmpty()
+}
+
+data class FiltroOperaciones(
+    val tipo: TipoOperacion? = null,
+    val desde: LocalDate? = null,
+    val hasta: LocalDate? = null,
+    val conAnuladas: Boolean = true,
+    val limite: Int = 500,
+)
+
+data class ProductoVendido(val nombre: String, val cantidad: Int, val importe: Double)
+
+data class Reporte(
+    val desde: LocalDate,
+    val hasta: LocalDate,
+    var ventas: Double = 0.0,
+    var compras: Double = 0.0,
+    var cantidadVentas: Int = 0,
+    var unidadesVendidas: Int = 0,
+    var ventasConCosto: Double = 0.0,
+    var costoDeLoVendido: Double = 0.0,
+    var ganancia: Double = 0.0,
+    var unidadesSinCosto: Int = 0,
+    val ventasPorDia: MutableList<Pair<LocalDate, Double>> = mutableListOf(),
+    val ventasPorMes: MutableList<Pair<String, Double>> = mutableListOf(),
+    var masVendidos: List<ProductoVendido> = emptyList(),
+)
+
+data class Alerta(val tipo: Tipo, val productoId: Long, val nombre: String, val detalle: String) {
+    enum class Tipo { StockBajo, Vencido, PorVencer }
+}
+
+class Resultado(val ok: Boolean, val error: String = "", val id: Long = 0)
+
+class ResultadoOperacion(val ok: Boolean, val error: String = "", val id: Long = 0, val total: Double = 0.0)

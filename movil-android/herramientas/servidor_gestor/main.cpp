@@ -1,0 +1,184 @@
+// La PC del gestor (Stock + ServidorSinc reales) manejada por la entrada estándar, una orden por renglón:
+//   codigo | resumen | lista | cambios | pares | olvidar | salir
+//   crear {json producto} | actualizar {json producto} | eliminar id | fijar id n | ajustar id d
+//   operar venta|compra [{"id":..,"c":..,"pr":..,"p":..}] {json datos} | anular id
+//   columna nombre tipo | renombrar id nombre | quitarColumna id | moverColumna id pos
+// Respuestas: PUERTO n | CODIGO n | OK [id] | NO texto | RESUMEN json | LISTA json | CAMBIOS json | PARES n
+//             EMPAREJADO nombre | SINCRONIZADO r e | FALLO texto
+#include "db.h"
+#include "sincronizacion.h"
+#include "util.h"
+
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <cstdio>
+#include <iostream>
+#include <string>
+#include <thread>
+
+namespace {
+void decir(const QString& s)
+{
+    std::printf("%s\n", s.toUtf8().constData());
+    std::fflush(stdout);
+}
+
+QString json(const QJsonArray& a) { return QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)); }
+
+// Lo que importa de la base, ordenado (igual que resumen() de tests/tst_sinc.cpp)
+QJsonArray resumen(Stock& s)
+{
+    QStringList l;
+    QHash<QString, QString> nombreDeColumna;
+    for (const Columna& c : s.columnas()) {
+        nombreDeColumna.insert(c.uuid, c.nombre);
+        l << QStringLiteral("col|%1|%2|%3|%4|%5").arg(c.clave, c.nombre, textoTipoColumna(c.tipo)).arg(c.orden).arg(c.visible ? 1 : 0);
+    }
+    for (const Producto& p : s.listar()) {
+        QStringList extras;
+        for (auto it = p.extra.constBegin(); it != p.extra.constEnd(); ++it)
+            extras << nombreDeColumna.value(it.key()) + QLatin1Char('=') + it.value();
+        extras.sort();
+        l << QStringLiteral("prod|%1|%2|%3|%4|%5|%6").arg(p.nombre, p.codigo).arg(p.cantidad).arg(textoPrecios(p.precios), p.vencimiento, extras.join(','));
+    }
+    for (const Operacion& o : s.operaciones(1000)) {
+        QStringList items;
+        for (const ItemOperacion& i : o.items)
+            items << QStringLiteral("%1x%2@%3").arg(i.nombre).arg(i.cantidad).arg(QString::number(i.precioUnitario, 'f', 2));
+        l << QStringLiteral("op|%1|%2|%3|%4|%5|%6|%7|%8|%9").arg(o.tipo == TipoOperacion::Venta ? "venta" : "compra")
+                 .arg(QString::number(o.total, 'f', 2)).arg(o.estaAnulada() ? 1 : 0).arg(o.medioPago, o.cliente)
+                 .arg(QString::number(o.descuento, 'f', 2), QString::number(o.recargo, 'f', 2))
+                 .arg(o.fecha.left(10), items.join(','));
+    }
+    l.sort();
+    QJsonArray a;
+    for (const QString& x : l) a << x;
+    return a;
+}
+
+Producto productoDe(const QJsonObject& o)
+{
+    Producto p;
+    p.id = o.value("id").toInteger();
+    p.uuid = o.value("uuid").toString();
+    p.codigo = o.value("codigo").toString();
+    p.nombre = o.value("nombre").toString();
+    p.categoria = o.value("categoria").toString();
+    p.cantidad = o.value("cantidad").toInt();
+    p.stockMinimo = o.value("stockMinimo").toInt();
+    p.proveedor = o.value("proveedor").toString();
+    p.vencimiento = o.value("vencimiento").toString();
+    p.medidaBolsa = o.value("medidaBolsa").toString();
+    p.notas = o.value("notas").toString();
+    for (const QJsonValue& v : o.value("precios").toArray())
+        p.precios.append({v.toObject().value("p").toString(), v.toObject().value("v").toDouble()});
+    const QJsonObject x = o.value("extra").toObject();
+    for (auto it = x.begin(); it != x.end(); ++it) p.extra.insert(it.key(), it.value().toString());
+    return p;
+}
+
+QJsonObject jsonDe(const Producto& p)
+{
+    QJsonArray precios;
+    for (const Precio& pr : p.precios) precios << QJsonObject{{"p", pr.presentacion}, {"v", pr.precio}};
+    QJsonObject x;
+    for (auto it = p.extra.constBegin(); it != p.extra.constEnd(); ++it) x.insert(it.key(), it.value());
+    return {{"id", p.id}, {"uuid", p.uuid}, {"codigo", p.codigo}, {"nombre", p.nombre}, {"categoria", p.categoria},
+            {"cantidad", p.cantidad}, {"stockMinimo", p.stockMinimo}, {"proveedor", p.proveedor}, {"vencimiento", p.vencimiento},
+            {"medidaBolsa", p.medidaBolsa}, {"notas", p.notas}, {"precios", precios}, {"extra", x}};
+}
+
+void responder(const Resultado& r) { decir(r.ok ? QStringLiteral("OK %1").arg(r.id) : "NO " + r.error); }
+}
+
+int main(int argc, char* argv[])
+{
+    QCoreApplication app(argc, argv);
+    const QString ruta = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QStringLiteral(":memory:");
+    Stock stock(ruta);
+    if (!stock.abierta()) { decir("FALLO " + stock.errorApertura()); return 1; }
+    stock.setNombreDispositivo(QStringLiteral("PC de prueba"));
+    ServidorSinc servidor(stock);
+    const bool conServidor = argc <= 2 || QString::fromLatin1(argv[2]) != QLatin1String("sin-servidor");
+    if (conServidor) {
+        if (!servidor.iniciar(0, false)) { decir("FALLO " + servidor.error()); return 1; }
+        QObject::connect(&servidor, &ServidorSinc::emparejado, [](const QString& n) { decir("EMPAREJADO " + n); });
+        QObject::connect(&servidor, &ServidorSinc::sincronizado, [](const QString&, int r, int e) {
+            decir(QStringLiteral("SINCRONIZADO %1 %2").arg(r).arg(e));
+        });
+        QObject::connect(&servidor, &ServidorSinc::fallo, [](const QString& t) { decir("FALLO " + t); });
+    }
+    decir(QStringLiteral("PUERTO %1").arg(conServidor ? servidor.puerto() : 0));
+
+    auto ejecutar = [&](const QString& linea) {
+        const int esp = linea.indexOf(u' ');
+        const QString c = esp < 0 ? linea : linea.left(esp);
+        const QString resto = esp < 0 ? QString() : linea.mid(esp + 1);
+        const QStringList p = resto.split(u' ');
+        if (c == u"codigo") decir("CODIGO " + servidor.nuevoCodigo());
+        else if (c == u"resumen") decir("RESUMEN " + json(resumen(stock)));
+        else if (c == u"lista") {
+            QJsonArray a;
+            for (const Producto& x : stock.listar()) a << jsonDe(x);
+            decir("LISTA " + json(a));
+        } else if (c == u"columnas") {
+            QJsonArray a;
+            for (const Columna& x : stock.columnas()) a << QJsonObject{{"id", x.id}, {"uuid", x.uuid}, {"clave", x.clave}, {"nombre", x.nombre}};
+            decir("COLUMNAS " + json(a));
+        } else if (c == u"cambios") decir("CAMBIOS " + json(stock.cambiosDesde(p.value(0).toLongLong())));
+        else if (c == u"aplicar") {
+            const ResultadoAplicar r = stock.aplicarCambios(QJsonDocument::fromJson(resto.toUtf8()).array());
+            decir(r.ok ? QStringLiteral("OK %1 %2").arg(r.aplicadas).arg(r.ignoradas) : "NO " + r.error);
+        }
+        else if (c == u"pares") decir(QStringLiteral("PARES %1").arg(stock.pares().size()));
+        else if (c == u"olvidar") { for (const Par& x : stock.pares()) stock.eliminarPar(x.dispositivo); decir("OK"); }
+        else if (c == u"crear") responder(stock.crear(productoDe(QJsonDocument::fromJson(resto.toUtf8()).object())));
+        else if (c == u"actualizar") responder(stock.actualizar(productoDe(QJsonDocument::fromJson(resto.toUtf8()).object())));
+        else if (c == u"eliminar") responder(stock.eliminar(p.value(0).toLongLong()));
+        else if (c == u"fijar") responder(stock.fijarCantidad(p.value(0).toLongLong(), p.value(1).toInt()));
+        else if (c == u"ajustar") responder(stock.ajustar(p.value(0).toLongLong(), p.value(1).toInt()));
+        else if (c == u"anular") responder(stock.anularOperacion(p.value(0).toLongLong()));
+        else if (c == u"columna") {
+            const QString tipo = p.value(0);
+            responder(stock.agregarColumna(resto.mid(tipo.size() + 1), tipoColumnaDeTexto(tipo)));
+        } else if (c == u"renombrar") responder(stock.renombrarColumna(p.value(0).toLongLong(), resto.mid(p.value(0).size() + 1)));
+        else if (c == u"quitarColumna") responder(stock.eliminarColumna(p.value(0).toLongLong()));
+        else if (c == u"moverColumna") responder(stock.moverColumna(p.value(0).toLongLong(), p.value(1).toInt()));
+        else if (c == u"operar") {
+            // operar venta {"lineas":[{"id":1,"c":2,"p":"500 g","pr":100}],"mp":"..","cli":"..","desc":0,"descPct":false,"rec":0,"recPct":false}
+            const QJsonObject o = QJsonDocument::fromJson(resto.mid(p.value(0).size() + 1).toUtf8()).object();
+            QList<LineaOperacion> lineas;
+            for (const QJsonValue& v : o.value("lineas").toArray()) {
+                const QJsonObject l = v.toObject();
+                lineas.append({l.value("id").toInteger(), l.value("c").toInt(), l.value("p").toString(), l.value("pr").toDouble()});
+            }
+            DatosVenta d;
+            d.medioPago = o.value("mp").toString();
+            d.cliente = o.value("cli").toString();
+            d.descuento = o.value("desc").toDouble();
+            d.descuentoEnPorcentaje = o.value("descPct").toBool();
+            d.recargo = o.value("rec").toDouble();
+            d.recargoEnPorcentaje = o.value("recPct").toBool();
+            const ResultadoOperacion r = stock.registrarOperacion(p.value(0) == u"compra" ? TipoOperacion::Compra : TipoOperacion::Venta, lineas, d);
+            decir(r.ok ? QStringLiteral("OK %1").arg(r.id) : "NO " + r.error);
+        } else if (c == u"operaciones") {
+            QJsonArray a;
+            for (const Operacion& o : stock.operaciones(1000)) a << QJsonObject{{"id", o.id}, {"uuid", o.uuid}};
+            decir("OPERACIONES " + json(a));
+        }
+        else if (c == u"salir") app.quit();
+        else decir("NO orden desconocida: " + c);
+    };
+    std::thread lector([&] {
+        std::string l;
+        while (std::getline(std::cin, l)) {
+            const QString linea = QString::fromStdString(l).trimmed();
+            QMetaObject::invokeMethod(&app, [&ejecutar, linea] { ejecutar(linea); }, Qt::QueuedConnection);
+        }
+        QMetaObject::invokeMethod(&app, [&app] { app.quit(); }, Qt::QueuedConnection);
+    });
+    lector.detach();
+    return app.exec();
+}

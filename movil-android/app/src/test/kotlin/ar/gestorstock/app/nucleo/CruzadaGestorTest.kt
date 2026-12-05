@@ -1,0 +1,439 @@
+// El gestor en Kotlin contra la PC de verdad: el Stock de nucleo/ y el servidor de comun/ en C++
+// (herramientas/servidor_gestor). Comprueba que emparejan, sincronizan y abren la misma base igual que hoy
+// (las mismas situaciones que tests/tst_sinc.cpp). Si no está compilado, se saltea:
+//   cmake -S herramientas/servidor_gestor -B build/servidor_gestor -G Ninja && cmake --build build/servidor_gestor
+package ar.gestorstock.app.nucleo
+
+import com.sebastian.comun.sinc.ClienteSinc
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+class CruzadaGestorTest {
+    @get:Rule val dir = TemporaryFolder()
+
+    /** La PC: un proceso servidor_gestor. */
+    inner class Pc(ruta: String = ":memory:", conServidor: Boolean = true) {
+        private val proceso: Process
+        private val lineas = LinkedBlockingQueue<String>()
+        val puerto: Int
+
+        init {
+            val binario = File(System.getenv("SERVIDOR_GESTOR") ?: "../build/servidor_gestor/servidor_gestor")
+            assumeTrue("falta compilar ${binario.path}", binario.canExecute())
+            val args = mutableListOf(binario.absolutePath, ruta)
+            if (!conServidor) args += "sin-servidor"
+            proceso = ProcessBuilder(args).redirectErrorStream(true).start()
+            procesos += proceso
+            Thread { BufferedReader(InputStreamReader(proceso.inputStream, Charsets.UTF_8)).forEachLine { lineas.put(it) } }
+                .apply { isDaemon = true }.start()
+            puerto = esperar("PUERTO").toInt()
+        }
+
+        fun mandar(c: String) { proceso.outputStream.write("$c\n".toByteArray()); proceso.outputStream.flush() }
+
+        fun esperar(vararg prefijos: String): String {
+            while (true) {
+                val l = lineas.poll(15, TimeUnit.SECONDS) ?: throw AssertionError("la PC no dijo ${prefijos.toList()}")
+                if (l.startsWith("FALLO ") && "FALLO" !in prefijos) continue
+                for (p in prefijos) {
+                    if (l == p) return ""
+                    if (l.startsWith("$p ")) return l.removePrefix("$p ")
+                }
+            }
+        }
+
+        /** Una orden que contesta OK id o NO texto. */
+        fun orden(c: String): Long {
+            mandar(c)
+            val r = esperar("OK", "NO")
+            if (r.isNotEmpty() && !r.first().isDigit()) throw AssertionError("la PC dijo que no a «$c»: $r")
+            return r.substringBefore(' ').toLongOrNull() ?: 0L
+        }
+
+        fun resumen(): List<String> { mandar("resumen"); val a = JSONArray(esperar("RESUMEN")); return List(a.length()) { a.getString(it) } }
+        fun lista(): List<JSONObject> { mandar("lista"); val a = JSONArray(esperar("LISTA")); return List(a.length()) { a.getJSONObject(it) } }
+        fun columnas(): List<JSONObject> { mandar("columnas"); val a = JSONArray(esperar("COLUMNAS")); return List(a.length()) { a.getJSONObject(it) } }
+        fun cambios(): JSONArray { mandar("cambios 0"); return JSONArray(esperar("CAMBIOS")) }
+        fun operaciones(): List<JSONObject> { mandar("operaciones"); val a = JSONArray(esperar("OPERACIONES")); return List(a.length()) { a.getJSONObject(it) } }
+        fun producto(nombre: String) = lista().first { it.getString("nombre") == nombre }
+        fun id(nombre: String) = producto(nombre).getLong("id")
+        fun columna(nombre: String) = columnas().first { it.getString("nombre") == nombre }
+
+        fun crear(p: Producto) = orden("crear " + jsonDe(p))
+        fun vender(vararg lineas: Triple<Long, Int, Double>, datos: JSONObject = JSONObject()) =
+            orden("operar venta " + datos.put("lineas", JSONArray(lineas.map { JSONObject().put("id", it.first).put("c", it.second).put("pr", it.third) })))
+        fun comprar(vararg lineas: Triple<Long, Int, Double>) =
+            orden("operar compra " + JSONObject().put("lineas", JSONArray(lineas.map { JSONObject().put("id", it.first).put("c", it.second).put("pr", it.third) })))
+
+        fun salir() { mandar("salir"); proceso.waitFor(5, TimeUnit.SECONDS) }
+    }
+
+    private val procesos = mutableListOf<Process>()
+    @After fun terminar() { procesos.forEach { it.destroy() } }
+
+    private fun jsonDe(p: Producto) = JSONObject().put("id", p.id).put("uuid", p.uuid).put("codigo", p.codigo).put("nombre", p.nombre)
+        .put("categoria", p.categoria).put("cantidad", p.cantidad).put("stockMinimo", p.stockMinimo).put("proveedor", p.proveedor)
+        .put("vencimiento", p.vencimiento).put("medidaBolsa", p.medidaBolsa).put("notas", p.notas)
+        .put("precios", JSONArray(p.precios.map { JSONObject().put("p", it.presentacion).put("v", it.precio) }))
+        .put("extra", JSONObject(p.extra))
+
+    private fun productoDe(o: JSONObject): Producto {
+        val pr = o.getJSONArray("precios")
+        val x = o.getJSONObject("extra")
+        return Producto(id = o.getLong("id"), uuid = o.getString("uuid"), codigo = o.getString("codigo"), nombre = o.getString("nombre"),
+            categoria = o.getString("categoria"), cantidad = o.getInt("cantidad"), stockMinimo = o.getInt("stockMinimo"),
+            proveedor = o.getString("proveedor"), vencimiento = o.getString("vencimiento"), medidaBolsa = o.getString("medidaBolsa"),
+            notas = o.getString("notas"), precios = List(pr.length()) { Precio(pr.getJSONObject(it).getString("p"), pr.getJSONObject(it).getDouble("v")) },
+            extra = x.keys().asSequence().associateWith { x.getString(it) })
+    }
+
+    /** Lo mismo que resumen() del servidor C++. */
+    private fun resumen(s: Stock): List<String> {
+        val l = mutableListOf<String>()
+        val nombreDeColumna = HashMap<String, String>()
+        for (c in s.columnas()) {
+            nombreDeColumna[c.uuid] = c.nombre
+            l += "col|${c.clave}|${c.nombre}|${c.tipo.texto}|${c.orden}|${if (c.visible) 1 else 0}"
+        }
+        for (p in s.listar()) {
+            val extras = p.extra.map { (k, v) -> (nombreDeColumna[k] ?: "") + "=" + v }.sorted()
+            l += "prod|${p.nombre}|${p.codigo}|${p.cantidad}|${textoPrecios(p.precios)}|${p.vencimiento}|${extras.joinToString(",")}"
+        }
+        fun f2(x: Double) = String.format(Locale.ROOT, "%.2f", x)
+        for (o in s.operaciones(1000)) {
+            val items = o.items.joinToString(",") { "${it.nombre}x${it.cantidad}@${f2(it.precioUnitario)}" }
+            l += "op|${if (o.tipo == TipoOperacion.Venta) "venta" else "compra"}|${f2(o.total)}|${if (o.estaAnulada) 1 else 0}|" +
+                "${o.medioPago}|${o.cliente}|${f2(o.descuento)}|${f2(o.recargo)}|${o.fecha.take(10)}|$items"
+        }
+        return l.sorted()
+    }
+
+    /** El celular: el Stock en Kotlin y su cliente. */
+    private inner class Escenario {
+        val pc = Pc()
+        val cel = stockEnMemoria()
+        val cliente = ClienteSinc(cel, PERFIL_GESTOR.copy(puerto = pc.puerto))
+        var dispPc = ""
+
+        fun emparejar(): ClienteSinc.Resultado {
+            pc.mandar("codigo")
+            val codigo = pc.esperar("CODIGO")
+            val r = cliente.emparejar("127.0.0.1", pc.puerto, codigo)
+            assertTrue(r.mensaje, r.ok)
+            pc.esperar("SINCRONIZADO")
+            dispPc = cel.pares().single().dispositivo
+            return r
+        }
+
+        fun sincronizar(): ClienteSinc.Resultado {
+            val r = cliente.sincronizar(dispPc)
+            if (r.ok) pc.esperar("SINCRONIZADO")
+            return r
+        }
+
+        fun iguales() = assertEquals(pc.resumen(), resumen(cel))
+
+        fun porNombre(nombre: String) = cel.listar().first { it.nombre == nombre }
+    }
+
+    private fun prod(nombre: String, cantidad: Int = 0, codigo: String = "", precios: List<Precio> = emptyList()) =
+        Producto(nombre = nombre, cantidad = cantidad, codigo = codigo, precios = precios, categoria = "Almacén")
+
+    // ---------------------------------------------------------------- emparejar y productos
+    @Test fun primeraSincronizacionYCambios() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 10, "A1", listOf(Precio("500 g", 1900.0), Precio("1000 g", 3500.0))))
+        e.pc.crear(prod("Sal", 5))
+        e.cel.crear(prod("Yerba", 3, "Y1"))
+        e.emparejar()                                   // emparejar ya sincroniza
+        e.iguales()
+        assertEquals(3, e.cel.listar().size)
+        assertEquals(11, e.cel.columnas().size)          // las de fábrica y «Ganancia %» no se duplican
+        assertEquals(10, e.porNombre("Avena").cantidad)
+        assertEquals("Y1", e.pc.producto("Yerba").getString("codigo"))
+        assertEquals("Celular", e.cel.nombreDispositivo)
+        assertEquals("PC de prueba", e.cel.pares().single().nombre)
+
+        var r = e.sincronizar()
+        assertTrue(r.mensaje, r.ok)
+        assertEquals(0, r.recibidas)
+        assertEquals(0, r.enviadas)
+
+        val avena = productoDe(e.pc.producto("Avena")).copy(precios = listOf(Precio("500 g", 2100.0)), vencimiento = "2027-05-01")
+        e.pc.orden("actualizar " + jsonDe(avena))
+        assertTrue(e.cel.actualizar(e.porNombre("Sal").copy(nombre = "Sal fina")).ok)
+        assertTrue(e.cel.eliminar(e.porNombre("Yerba").id).ok)
+        e.pc.crear(prod("Café", 4))
+        r = e.sincronizar()
+        assertTrue(r.mensaje, r.ok)
+        e.iguales()
+        assertEquals(3, e.pc.lista().size)
+        assertEquals(2100.0, e.porNombre("Avena").precios.first().precio, 0.0)
+        assertEquals("2027-05-01", e.porNombre("Avena").vencimiento)
+
+        // Cada fila quedó idéntica en los dos lados (mismo uuid, fecha, autor y datos)
+        val filasPc = e.pc.cambios()
+        val uuids = List(filasPc.length()) { filasPc.getJSONObject(it).getString("u") }
+        val filasCel = e.cel.filasPorUuid(uuids)
+        assertEquals(filasPc.length(), filasCel.length())
+        for (i in 0 until filasPc.length()) assertJsonIgual(filasPc.getJSONObject(i), filasCel.getJSONObject(i))
+    }
+
+    @Test fun conflictoGanaElCambioMasNuevo() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 10))
+        e.emparejar()
+        e.pc.orden("actualizar " + jsonDe(productoDe(e.pc.producto("Avena")).copy(nombre = "Avena (PC)")))
+        Thread.sleep(5)
+        assertTrue(e.cel.actualizar(e.porNombre("Avena").copy(nombre = "Avena (celular)")).ok)
+        assertTrue(e.sincronizar().ok)
+        assertEquals("Avena (celular)", e.pc.lista().single().getString("nombre"))
+        e.iguales()
+        // y al revés
+        assertTrue(e.cel.actualizar(e.porNombre("Avena (celular)").copy(nombre = "Avena B")).ok)
+        Thread.sleep(5)
+        e.pc.orden("actualizar " + jsonDe(productoDe(e.pc.producto("Avena (celular)")).copy(nombre = "Avena A")))
+        assertTrue(e.sincronizar().ok)
+        assertEquals("Avena A", e.cel.listar().single().nombre)
+        e.iguales()
+    }
+
+    @Test fun eliminadoEnLosDosLadosYElCodigoQuedaLibre() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 10, "A1"))
+        e.emparejar()
+        e.pc.orden("eliminar ${e.pc.id("Avena")}")
+        assertTrue(e.sincronizar().ok)
+        assertTrue(e.cel.listar().isEmpty())
+        assertTrue(e.cel.crear(prod("Otra avena", 1, "A1")).ok)
+        assertTrue(e.sincronizar().ok)
+        assertEquals("A1", e.pc.producto("Otra avena").getString("codigo"))
+        e.iguales()
+    }
+
+    @Test fun elMismoCodigoEnLosDosLadosQuedaEnUnSoloProducto() {
+        val e = Escenario()
+        e.emparejar()
+        e.pc.crear(prod("Yerba de la PC", 1, "A1"))
+        assertTrue(e.cel.crear(prod("Yerba del celular", 1, "A1")).ok)
+        assertTrue(e.sincronizar().ok)
+        assertEquals(2, e.pc.lista().size)
+        e.iguales()
+        val x = e.porNombre("Yerba de la PC"); val y = e.porNombre("Yerba del celular")
+        val (con, sin) = if (x.uuid < y.uuid) x to y else y to x
+        assertEquals("A1", con.codigo)
+        assertTrue(sin.codigo.isEmpty())
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(0, e.sincronizar().enviadas)
+    }
+
+    // ---------------------------------------------------------------- columnas
+    @Test fun lasColumnasPropiasYLoCargadoViajan() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 10))
+        e.emparejar()
+        val marca = e.pc.orden("columna texto Marca")
+        val peso = e.pc.orden("columna numero Peso (kg)")
+        val cols = e.pc.columnas()
+        val uMarca = cols.first { it.getLong("id") == marca }.getString("uuid")
+        val uPeso = cols.first { it.getLong("id") == peso }.getString("uuid")
+        e.pc.orden("actualizar " + jsonDe(productoDe(e.pc.producto("Avena")).copy(extra = mapOf(uMarca to "Krocante", uPeso to "2,5"))))
+        assertTrue(e.sincronizar().ok)
+        assertEquals(13, e.cel.columnas().size)
+        e.iguales()
+        assertEquals("2.5", e.porNombre("Avena").extra[uPeso])
+        assertEquals(1, e.cel.listar("krocante").size)
+        // el celular renombra, mueve y oculta
+        val idMarcaCel = e.cel.columnas().first { it.nombre == "Marca" }.id
+        assertTrue(e.cel.renombrarColumna(idMarcaCel, "Marca comercial").ok)
+        assertTrue(e.cel.moverColumna(idMarcaCel, 0).ok)
+        assertTrue(e.cel.mostrarColumna(e.cel.columnaPorClave("proveedor")!!.id, false).ok)
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals("Marca comercial", e.pc.columnas().first().getString("nombre"))
+        // la PC elimina una propia y quita una de fábrica
+        e.pc.orden("quitarColumna $peso")
+        e.pc.orden("quitarColumna ${e.pc.columna("Medida bolsa").getLong("id")}")
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(11, e.cel.columnas().size)
+        assertEquals(1, e.porNombre("Avena").extra.size)
+        assertFalse(e.cel.columnaActiva(CLAVE_MEDIDA))
+        // volverla a poner en el celular llega a la PC
+        assertTrue(e.cel.restaurarColumna(e.cel.columnasQuitadas().single().id).ok)
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertTrue(e.pc.columnas().any { it.getString("clave") == CLAVE_MEDIDA })
+    }
+
+    // ---------------------------------------------------------------- stock
+    @Test fun lasVentasYComprasDeLosDosLadosSeSuman() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 10, precios = listOf(Precio("", 100.0))))
+        e.emparejar()
+        val idPc = e.pc.id("Avena"); val idCel = e.porNombre("Avena").id
+        e.pc.vender(Triple(idPc, 3, 100.0))
+        assertTrue(e.cel.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(idCel, 4, "", 100.0))).ok)
+        e.pc.comprar(Triple(idPc, 5, 0.0))
+        assertEquals(6, e.cel.obtener(idCel)!!.cantidad)
+        assertTrue(e.sincronizar().ok)
+        assertEquals(8, e.pc.producto("Avena").getInt("cantidad"))
+        assertEquals(8, e.cel.obtener(idCel)!!.cantidad)
+        assertEquals(3, e.cel.operaciones().size)
+        e.iguales()
+        val otra = e.sincronizar()
+        assertTrue(otra.ok)
+        assertEquals(0, otra.recibidas)
+        assertEquals(8, e.cel.obtener(idCel)!!.cantidad)
+        assertEquals(3 + 4 + 5, e.cel.operaciones().sumOf { o -> o.items.sumOf { it.cantidad } })
+    }
+
+    @Test fun venderLoMismoEnLosDosLadosYCorreccionesManuales() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 1, precios = listOf(Precio("", 100.0))))
+        e.emparejar()
+        val idPc = e.pc.id("Avena"); val idCel = e.porNombre("Avena").id
+        e.pc.vender(Triple(idPc, 1, 100.0))
+        assertTrue(e.cel.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(idCel, 1, "", 100.0))).ok)
+        assertTrue(e.sincronizar().ok)
+        assertEquals(0, e.pc.producto("Avena").getInt("cantidad"))
+        assertEquals(0, e.cel.obtener(idCel)!!.cantidad)
+        e.pc.comprar(Triple(idPc, 5, 0.0))
+        assertTrue(e.sincronizar().ok)
+        assertEquals(4, e.cel.obtener(idCel)!!.cantidad)
+        e.pc.orden("fijar $idPc 20")
+        assertTrue(e.sincronizar().ok)
+        assertEquals(20, e.cel.obtener(idCel)!!.cantidad)
+        assertTrue(e.cel.ajustar(idCel, -2).ok)
+        assertTrue(e.sincronizar().ok)
+        assertEquals(18, e.pc.producto("Avena").getInt("cantidad"))
+        e.iguales()
+    }
+
+    @Test fun anularYDatosDeLaVentaViajanEnLosDosSentidos() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 10, precios = listOf(Precio("", 100.0))))
+        e.emparejar()
+        e.pc.vender(Triple(e.pc.id("Avena"), 4, 100.0), datos = JSONObject().put("mp", "Transferencia").put("cli", "Juana").put("desc", 50.0))
+        assertTrue(e.sincronizar().ok)
+        assertEquals(6, e.porNombre("Avena").cantidad)
+        val enCel = e.cel.operaciones().first()
+        assertEquals("Transferencia", enCel.medioPago)
+        assertEquals("Juana", enCel.cliente)
+        assertEquals(50.0, enCel.descuento, 0.0)
+        assertEquals(350.0, enCel.total, 0.0)
+        // se anula en el celular: el stock vuelve en los dos lados y la PC la ve anulada
+        assertTrue(e.cel.anularOperacion(enCel.id).ok)
+        assertTrue(e.sincronizar().ok)
+        assertEquals(10, e.pc.producto("Avena").getInt("cantidad"))
+        e.iguales()
+        // una venta del celular con recargo en % y descuento llega igual a la PC
+        val r = e.cel.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(e.porNombre("Avena").id, 2, "", 100.0)),
+            DatosVenta("Débito", "Ana", 10.0, true, 5.0, true))
+        assertTrue(r.error, r.ok)
+        assertEquals(190.0, r.total, 0.0)
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        // y se anula en la PC
+        val ultima = e.pc.operaciones().first { it.getString("uuid") == e.cel.operaciones().first().uuid }
+        e.pc.orden("anular ${ultima.getLong("id")}")
+        assertTrue(e.sincronizar().ok)
+        assertTrue(e.cel.operaciones().first().estaAnulada)
+        assertEquals(10, e.porNombre("Avena").cantidad)
+        e.iguales()
+    }
+
+    @Test fun vendidoEnUnLadoYEliminadoEnElOtro() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 10, precios = listOf(Precio("", 100.0))))
+        e.pc.crear(prod("Sal", 10, precios = listOf(Precio("", 50.0))))
+        e.emparejar()
+        e.pc.orden("eliminar ${e.pc.id("Avena")}")
+        assertTrue(e.cel.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(e.porNombre("Avena").id, 1, "", 100.0),
+            LineaOperacion(e.porNombre("Sal").id, 1, "", 50.0))).ok)
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(1, e.cel.listar().size)
+        assertEquals(9, e.pc.producto("Sal").getInt("cantidad"))
+    }
+
+    @Test fun laPcOlvidaElCelular() {
+        val e = Escenario()
+        e.emparejar()
+        e.pc.orden("olvidar")
+        val r = e.cliente.sincronizar(e.dispPc)
+        assertFalse(r.ok)
+        assertTrue(r.mensaje, r.mensaje.contains("emparej", ignoreCase = true))
+    }
+
+    // ---------------------------------------------------------------- la misma base, abierta por los dos
+    @Test fun laBaseDelCelularQtLaAbreKotlinYAlReves() {
+        val ruta = File(dir.root, "stock.db").path
+        // La «versión Qt» (el mismo Stock C++ que corre hoy en el celular) arma una base con de todo
+        Pc(ruta, conServidor = false).let { pc ->
+            val avena = pc.crear(prod("Avena", 10, "779123", listOf(Precio("500 g", 1900.5), Precio("1 kg", 3500.0))).copy(
+                proveedor = "Zucchi", vencimiento = "2027-03-01", notas = "fina", stockMinimo = 2))
+            val sal = pc.crear(prod("Sal", 5, precios = listOf(Precio("", 300.0))))
+            val marca = pc.orden("columna texto Marca")
+            val uMarca = pc.columnas().first { it.getLong("id") == marca }.getString("uuid")
+            pc.orden("actualizar " + jsonDe(productoDe(pc.producto("Sal")).copy(extra = mapOf(uMarca to "Celusal", UUID_COLUMNA_GANANCIA to "30"))))
+            pc.vender(Triple(avena, 3, 1900.5), Triple(sal, 1, 300.0), datos = JSONObject().put("mp", "Efectivo").put("rec", 10.0).put("recPct", true))
+            pc.comprar(Triple(sal, 10, 200.0))
+            val v = pc.vender(Triple(avena, 1, 1900.5))
+            pc.orden("anular $v")
+            pc.orden("eliminar ${pc.crear(prod("Borrado", 1, "B1"))}")
+            pc.orden("quitarColumna ${pc.columna("Proveedor").getLong("id")}")
+            val antes = pc.resumen()
+            pc.salir()
+            // Kotlin la abre sin perder nada
+            val s = stockEn(ruta)
+            assertTrue(s.errorApertura, s.abierta)
+            assertEquals(antes, resumen(s))
+            val dispositivo = s.dispositivo
+            val secuencia = s.secuencia()
+            // y sigue: vende, compra, edita y agrega una columna
+            assertTrue(s.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(s.listar("avena").single().id, 2, "500 g", 1900.5))).ok)
+            assertTrue(s.actualizar(s.listar("sal").single().copy(notas = "gruesa")).ok)
+            assertTrue(s.agregarColumna("Llega", TipoColumna.Fecha).ok)
+            assertTrue(s.secuencia() > secuencia)
+            val despues = resumen(s)
+            s.cerrar()
+            // La PC (o una versión Qt) la vuelve a abrir igual
+            val pc2 = Pc(ruta, conServidor = false)
+            assertEquals(despues, pc2.resumen())
+            pc2.salir()
+            // y el celular sigue siendo el mismo dispositivo para la sincronización
+            assertEquals(dispositivo, stockEn(ruta).dispositivo)
+        }
+    }
+
+    private fun assertJsonIgual(a: Any?, b: Any?) {
+        when {
+            a is JSONObject && b is JSONObject -> {
+                assertEquals(a.toString() + " / " + b.toString(), a.keys().asSequence().toSet(), b.keys().asSequence().toSet())
+                for (k in a.keys()) assertJsonIgual(a.get(k), b.get(k))
+            }
+            a is JSONArray && b is JSONArray -> {
+                assertEquals(a.length(), b.length())
+                for (i in 0 until a.length()) assertJsonIgual(a.get(i), b.get(i))
+            }
+            a is Number && b is Number -> assertEquals(a.toDouble(), b.toDouble(), 0.0)
+            else -> assertEquals(a, b)
+        }
+    }
+}
