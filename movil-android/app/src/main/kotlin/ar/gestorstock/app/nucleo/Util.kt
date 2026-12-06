@@ -40,8 +40,8 @@ private fun parsearDecimal(texto: String, permitirNegativo: Boolean): Double? {
     if (t.startsWith("-") || t.startsWith("+")) { signo = t.substring(0, 1); t = t.substring(1) }
     if (',' in t && '.' in t) t = t.replace(".", "").replace(',', '.')
     else if (',' in t) t = t.replace(',', '.')
-    else if (Regex("""^\d{1,3}(\.\d{3})+$""").matches(t)) t = t.replace(".", "")
-    if (!Regex("""^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$""").matches(t)) return null
+    else if (Regex("""^[0-9]{1,3}(\.[0-9]{3})+$""").matches(t)) t = t.replace(".", "")
+    if (!Regex("""^([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$""").matches(t)) return null
     val v = (signo + t).toDoubleOrNull() ?: return null
     if (!v.isFinite() || (v < 0 && !permitirNegativo)) return null
     return v
@@ -209,7 +209,7 @@ fun interpretarFiltroPrecio(token: String): FiltroPrecio? {
 
 /** Cada palabra tiene que coincidir con el nombre, código, categoría, proveedor, columnas propias o algún precio. */
 fun productoCoincide(p: Producto, consulta: String): Boolean {
-    var q = consulta.replace(Regex("""(\d)\s*-\s*(\d)"""), "$1-$2").replace(Regex("""(<=|>=|<|>)\s+"""), "$1").replace("$ ", "$")
+    var q = consulta.replace(Regex("""([0-9])\s*-\s*([0-9])"""), "$1-$2").replace(Regex("""(<=|>=|<|>)\s+"""), "$1").replace("$ ", "$")
     val palabras = q.split(Regex("""\s+""")).filter { it.isNotEmpty() && it != "$" }
     if (palabras.isEmpty()) return true
     val textoPropias = normalizarBusqueda(p.extra.values.joinToString("") { " $it" })

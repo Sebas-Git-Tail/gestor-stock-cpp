@@ -60,7 +60,7 @@ class BdAndroid(ruta: String) : Bd {
     } catch (e: SQLiteException) { throw ErrorBD(e.message ?: "no se pudo abrir la base") }
 
     init {
-        // Como QSQLITE de Qt: sin WAL (un solo archivo .db, igual que siempre) y con las claves foráneas prendidas
+        // Como QSQLITE de Qt: sin WAL (un solo archivo .db, igual que siempre). Las claves foráneas las prende Stock
         runCatching { db.disableWriteAheadLogging() }
     }
 

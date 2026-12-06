@@ -63,10 +63,10 @@ fun numeroDeTexto(t: String): Double {
     val s = t.replace(Regex("""\s|\$|%"""), "")
     val normal = when {
         s.contains(',') -> s.replace(".", "").replaceFirst(",", ".")
-        Regex("""^\d{1,3}(\.\d{3})+$""").matches(s) -> s.replace(".", "")
+        Regex("""^[0-9]{1,3}(\.[0-9]{3})+$""").matches(s) -> s.replace(".", "")
         else -> s
     }
-    return Regex("""^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?""").find(normal)?.value?.toDoubleOrNull() ?: 0.0
+    return Regex("""^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?""").find(normal)?.value?.toDoubleOrNull() ?: 0.0
 }
 
 private fun centavos(x: Double) = redondearComoC(x * 100) / 100

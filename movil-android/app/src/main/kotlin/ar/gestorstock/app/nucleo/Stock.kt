@@ -997,7 +997,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             temporal.delete()
             return Resultado(false, if (r.ok) "No se pudo guardar la copia del día." else r.error)
         }
-        val patron = Regex("""^automatica_\d{4}-\d{2}-\d{2}\.db$""")
+        val patron = Regex("""^automatica_[0-9]{4}-[0-9]{2}-[0-9]{2}\.db$""")
         val automaticas = (carpeta.list() ?: emptyArray()).filter { patron.matches(it) && File(carpeta, it).isFile }.sorted().toMutableList()
         while (automaticas.size > maxOf(1, conservar)) File(carpeta, automaticas.removeAt(0)).delete()
         return Resultado(true, id = 1)
