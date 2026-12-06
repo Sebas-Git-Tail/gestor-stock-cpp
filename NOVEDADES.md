@@ -3,6 +3,18 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.13.0 (05/12/2026)
+- Celular: la app es nueva por dentro. Se ve y se usa igual, con los mismos productos, ventas e historial, y
+  sigue sincronizando con la PC como siempre: se actualiza encima sin perder nada.
+- Celular: el teclado anda como en cualquier app: se abre al primer toque, no se come letras y la pantalla se
+  acomoda sola para que se vea lo que escribís.
+- Celular: la primera vez que uses el lector de códigos puede pedir bajar un componente de Google.
+- Celular: la app ocupa muchísimo menos: el instalador baja de unos 68 MB a 4 MB.
+- Solo cambia el celular: la PC sigue igual (se pueden actualizar por separado).
+- [Sebastián] movil-android/: Kotlin + Compose, sin Qt. Núcleo Stock y sincronización v2 en Kotlin
+  (comun-android, probada contra el servidor C++), misma base files/stock.db y mismo paquete y firma. La PC
+  sigue en C++. publicar.sh compila el celular con movil-android/compilar-apk.sh (Gradle).
+
 ## 2.12.0 (03/12/2026)
 - Historial: los días se ven en español («jue 03/12/2026»), como en Reportes.
 - Historial: el medio de pago (efectivo, transferencia, tarjeta…) tiene su propia columna, «Pago». Las ventas
