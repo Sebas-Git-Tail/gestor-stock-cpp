@@ -74,11 +74,9 @@ guardada en la base (tablas `operaciones` y `operacion_items`) con fecha y total
 La base se actualiza sola la primera vez (queda una copia en `backups/`). **Ya no se puede abrir con la 2.1.0.**
 
 ### Android
+Desde la 2.13.0 la app del celular es Kotlin + Compose, en `movil-android/` (la de Qt Quick está en `~/Repo/Legacy/gestor-stock/codigo-movil-qt` del servidor):
 ```bash
-cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH=$HOME/Qt/6.10.0/gcc_64 \
-    -DANDROID_SDK_ROOT=$HOME/Android/Sdk -DANDROID_NDK_ROOT=$HOME/Android/Sdk/ndk/<versión>   # con qt-cmake del kit android_arm64_v8a
-JAVA_HOME=/usr/lib/jvm/java-17-openjdk cmake --build build-android --target apk
-packaging/firmar-apk.sh build-android      # la clave queda en ~/.android/gestor-stock.keystore: guardá una copia
+movil-android/compilar-apk.sh      # pruebas JVM + APK firmado en Salida/ (la clave queda en ~/.android/gestor-stock.keystore: guardá una copia)
 ```
 
 ## Versión 2.1.0
@@ -96,7 +94,7 @@ Al pegar:
 ## Dónde está cada cosa
 | Archivo | Qué hace |
 |---|---|
-| `nucleo/` | Lo que comparten la PC y el celular |
+| `nucleo/` | El núcleo de la PC (el celular tiene su par en Kotlin: `movil-android/app/src/main/kotlin/ar/gestorstock/app/nucleo/`) |
 | `nucleo/db.cpp` | SQLite: apertura, migraciones, columnas y productos |
 | `nucleo/db_operaciones.cpp` | Ventas, compras, reportes y avisos |
 | `nucleo/db_importacion.cpp` | Importación desde Excel y copia de seguridad |
@@ -112,10 +110,8 @@ Al pegar:
 | `escritorio/dialogohistorial.cpp` | Historial de ventas y compras (anular) |
 | `escritorio/portapapeles.cpp` | Convierte renglones a texto (para otros programas) y texto a productos |
 | `escritorio/xlsxlector.cpp`, `importarexcel.cpp` | Importación desde Excel (sin librerías externas) |
-| `movil/qml/*.qml` | Las pantallas del celular |
-| `movil/controlador.cpp` | Lo que usan las pantallas del celular (en QML se llama `App`) |
-| `movil/android/` | Íconos, `build.gradle` (con el lector de códigos de Google) y `Escaner.java` |
-| `tests/` | 7 suites de pruebas (QtTest); `tst_movil` se compila con `-DGS_MOVIL=ON` |
+| `movil-android/` | La app del celular (Kotlin + Compose): `nucleo/` (base y sincronización), `ui/` (pantallas), `Escaner.kt` (lector de códigos de Google) |
+| `tests/` | 6 suites de pruebas (QtTest) de la PC; las del celular están en `movil-android/app/src/test/` |
 
 Si renombrás un widget en Designer, hay que cambiarlo también en el `.cpp` (el compilador avisa).
 

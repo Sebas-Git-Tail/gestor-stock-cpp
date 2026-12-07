@@ -1,4 +1,4 @@
-# Compila la PC y la versión del celular (para la PC) y corre todas las pruebas en un Arch Linux limpio.
+# Compila la versión de la PC y corre sus pruebas en un Arch Linux limpio (el celular es movil-android/, con Gradle).
 name: Compilar y probar
 
 on:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compilar
         run: |
-          cmake -S . -B build -G Ninja -DGS_MOVIL=ON
+          cmake -S . -B build -G Ninja
           cmake --build build
       - name: Pruebas
         run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure

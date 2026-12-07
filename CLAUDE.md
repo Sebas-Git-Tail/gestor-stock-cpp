@@ -5,13 +5,13 @@ se sincronizan entre sí:
 - **PC:** C++17 / Qt 6 Widgets (`nucleo/` + `escritorio/`).
 - **Celular:** Kotlin + Compose (`movil-android/`), desde la 2.13.0.
 
-`movil/` es la versión vieja del celular, en Qt Quick. Ya no se publica, pero el CI la sigue compilando junto con
-`tst_movil`. El detalle de cada archivo está en la sección «Dónde está cada cosa» de `LEEME.md`.
+La versión vieja del celular, en Qt Quick, está en `~/Repo/Legacy/gestor-stock/codigo-movil-qt` del servidor: no
+se usa ni se compila. El detalle de cada archivo está en la sección «Dónde está cada cosa» de `LEEME.md`.
 
 ## Compilar y probar
 PC (igual que el CI):
 ```bash
-cmake -S . -B build -G Ninja -DGS_MOVIL=ON && cmake --build build
+cmake -S . -B build -G Ninja && cmake --build build
 QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 ```
 Celular (pruebas JVM, sin emulador). Usar siempre `--no-daemon`, para que no quede Gradle abierto:

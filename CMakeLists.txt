@@ -7,34 +7,19 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)   # convierte los .ui de Qt Designer en código al compilar
 set(CMAKE_AUTORCC ON)
 
-# Qué se construye:
-#   PC (Arch):  la versión de escritorio. Con -DGS_MOVIL=ON también la del celular, para probarla en la PC.
-#   Android:    solo la del celular (Qt Creator con el kit «Android Qt 6.x»)
-if(ANDROID)
-    set(GS_ESCRITORIO OFF)
-    set(GS_MOVIL ON)
-else()
-    option(GS_ESCRITORIO "Versión de escritorio (Qt Widgets, pantallas de Qt Designer)" ON)
-    option(GS_MOVIL "Versión para celular (Qt Quick); en la PC sirve para probarla" OFF)
-endif()
+# Acá se construye la versión de la PC. La del celular es la app en Kotlin de movil-android/ (Gradle).
 
 find_package(Qt6 REQUIRED COMPONENTS Core Sql Network)
 
 # Código compartido (repo comun-qt, traído con git subtree a comun/): la sincronización cifrada
 # PC ↔ celular, la misma que usa ingresos-gastos
 set(COMUN_SINC ON)
-# y comun/apps: actualizarse sola e instalar las otras apps (con Widgets en el escritorio, QML en el celular)
+# y comun/apps: actualizarse sola e instalar las otras apps, con la página «Apps» en Widgets
 set(COMUN_APPS ON)
-# y comun/ui en QML (módulo Comun.Ui: avisos, estado vacío, página «Apps») para la versión del celular
-if(GS_MOVIL)
-    set(COMUN_UI_QML ON)
-endif()
-if(GS_ESCRITORIO)
-    set(COMUN_APPS_WIDGETS ON)
-endif()
+set(COMUN_APPS_WIDGETS ON)
 add_subdirectory(comun)
 
-# El núcleo lo comparten las dos versiones: base de datos, búsqueda, columnas y sincronización
+# El núcleo: base de datos, búsqueda, columnas y sincronización (el celular tiene su par en Kotlin)
 add_library(gsnucleo STATIC
     nucleo/modelos.h
     nucleo/util.h nucleo/util.cpp
@@ -48,23 +33,16 @@ if(NOT MSVC)
     target_compile_options(gsnucleo PRIVATE -Wall -Wextra)
 endif()
 
-if(GS_ESCRITORIO)
-    add_subdirectory(escritorio)
-    install(TARGETS gestor-stock RUNTIME DESTINATION bin)
-    install(FILES data/gestor-stock.desktop DESTINATION share/applications)
-    if(EXISTS "${CMAKE_SOURCE_DIR}/data/Logo.svg")
-        install(FILES data/Logo.svg DESTINATION share/icons/hicolor/scalable/apps)
-    else()
-        message(WARNING "Falta data/Logo.svg: el programa se instala sin ícono.")
-    endif()
-endif()
-if(GS_MOVIL)
-    add_subdirectory(movil)
+add_subdirectory(escritorio)
+install(TARGETS gestor-stock RUNTIME DESTINATION bin)
+install(FILES data/gestor-stock.desktop DESTINATION share/applications)
+if(EXISTS "${CMAKE_SOURCE_DIR}/data/Logo.svg")
+    install(FILES data/Logo.svg DESTINATION share/icons/hicolor/scalable/apps)
+else()
+    message(WARNING "Falta data/Logo.svg: el programa se instala sin ícono.")
 endif()
 
-if(NOT ANDROID)
-    include(CTest)
-    if(BUILD_TESTING)
-        add_subdirectory(tests)
-    endif()
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
 endif()
