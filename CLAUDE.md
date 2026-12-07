@@ -16,6 +16,7 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 ```
 Celular (pruebas JVM, sin emulador). Usar siempre `--no-daemon`, para que no quede Gradle abierto:
 ```bash
+export ANDROID_HOME=~/Android/Sdk JAVA_HOME=/usr/lib/jvm/java-17-openjdk   # el Java por defecto (27) no sirve
 cd movil-android && ./gradlew --no-daemon :app:testDebugUnitTest
 ```
 `CruzadaGestorTest` sincroniza el núcleo Kotlin con el C++ real. Si no encuentra el binario, se saltea **sin
