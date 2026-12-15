@@ -180,6 +180,8 @@ QLabel[estado="error"] { color: @error; }
 QLabel[titulo="true"] { font-size: 16pt; font-weight: 600; }
 
 QFrame[tarjeta="true"] { background: @sup; border: 1px solid @borde; border-radius: 10px; }
+QFrame[tarjeta="true"][elegida="true"] { background: @acentoSuave; border: 2px solid @acento; }
+QFrame[tarjeta="true"][elegida="true"] QLabel { background: transparent; }
 QFrame[tarjetaAccion="true"] { background: @sup; border: 1px solid @borde; border-radius: 10px; }
 QFrame[tarjetaAccion="true"]:hover { background: @sup2; border-color: @acento; }
 QFrame[tarjetaAccion="true"]:focus { border-color: @acento; }

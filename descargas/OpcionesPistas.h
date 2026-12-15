@@ -46,9 +46,39 @@ QStringList familiasVideo(const QList<FormatoVideo> &formatos);
 QStringList familiasAudio(const QStringList &codecsAudio);
 
 // Nombre de un códec de video en la lista, avisando si no está en la calidad elegida (alto 0 = la mejor)
-QString textoCodecVideo(const QString &familia, int alto, const QList<FormatoVideo> &formatos);
+// o si no entra en el formato de archivo elegido
+QString textoCodecVideo(const QString &familia, int alto, const QList<FormatoVideo> &formatos,
+                        const QString &contenedor = QString());
+// Lo mismo para un códec de audio (solo avisa si no entra en el formato elegido)
+QString textoCodecAudio(const QString &familia, const QString &contenedor);
 
-// Lo que se va a bajar con esa calidad y ese códec (texto de debajo de las opciones)
-QString explicacion(int alto, const QString &vcodec, const QList<FormatoVideo> &formatos);
+// Lo que se va a bajar con esa calidad, ese códec y ese formato (texto de debajo de las opciones)
+QString explicacion(int alto, const QString &vcodec, const QList<FormatoVideo> &formatos,
+                    const QString &contenedor = QString());
+
+// ── Formato del archivo (contenedor) ──
+// mkv (lo de siempre: entra todo), mp4 (se ve en Discord, WhatsApp y cualquier aparato) o webm.
+// Vacío o desconocido cuenta como mkv.
+QString contenedor(const QString &pedido);
+QString nombreContenedor(const QString &pedido);    // «MKV», «MP4», «WebM»
+QStringList contenedores();                // en el orden de las tarjetas: mkv, mp4, webm
+// Si un códec (de video o de audio) puede ir dentro de ese formato sin convertirlo
+bool entraEn(const QString &familia, const QString &contenedor);
+
+// Una tarjeta para elegir el formato, como las de «Elegí un reproductor» de Bodrio
+struct Punto
+{
+    bool bueno;                 // ventaja (tilde verde) o desventaja (aviso amarillo)
+    QString texto;
+};
+struct TarjetaContenedor
+{
+    QString id;                 // mkv, mp4 o webm
+    QString nombre;             // «MKV»
+    QString descripcion;        // una línea
+    QList<Punto> puntos;
+    bool recomendado = false;   // lleva la pastilla «Recomendado» (es el predeterminado)
+};
+QList<TarjetaContenedor> tarjetasContenedor();
 
 } // namespace OpcionesPistas

@@ -1,6 +1,7 @@
 // Diálogo «Calidad, códecs, audio y subtítulos» de Descargar Vídeos: muestra lo que ofrecen
 // los videos (lo detecta la consulta previa, no hay listas fijas) y deja elegir la calidad,
-// los códecs y qué pistas de audio y subtítulos van dentro del archivo (siempre MKV).
+// los códecs, qué pistas de audio y subtítulos van dentro del archivo y el formato del archivo
+// (MKV, MP4 o WebM, con tarjetas de ventajas y desventajas; MKV de entrada).
 // Solo es la interfaz: qué se lista y en qué orden está en OpcionesPistas (lo comparte con las
 // apps en QML). Lo usan Arch-Linux-Manager y Windows-Manager.
 
@@ -12,6 +13,9 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+
+class QFrame;
+class QPushButton;
 
 namespace Ui { class DialogoPistas; }
 
@@ -35,11 +39,17 @@ public:
 
 protected:
     void keyPressEvent(QKeyEvent *evento) override;
+    bool eventFilter(QObject *objeto, QEvent *evento) override;
 
 private:
     void filtrarSubtitulos();
     void marcarCodecsDisponibles();
+    void armarFormatos();
+    void elegirContenedor(const QString &id);
 
     QList<FormatoVideo> formatos;
     Ui::DialogoPistas *ui;
+    QString contenedorElegido;
+    QList<QFrame *> tarjetas;               // una por formato, en el orden de OpcionesPistas::contenedores()
+    QList<QPushButton *> botonesFormato;
 };

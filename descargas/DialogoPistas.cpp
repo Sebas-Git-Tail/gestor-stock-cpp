@@ -2,12 +2,23 @@
 #include "ui_DialogoPistas.h"
 
 #include "OpcionesPistas.h"
+#include "Tema.h"
 
 #include <QComboBox>
+#include <QFrame>
+#include <QGroupBox>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QScreen>
+#include <QScrollArea>
+#include <QStandardItemModel>
+#include <QStyle>
 #include <QTimer>
 #include <QLocale>
 #include <QPushButton>
+#include <QVBoxLayout>
 
 #include <QHash>
 
@@ -106,13 +117,14 @@ DialogoPistas::DialogoPistas(const QList<PistaAudio> &audios, const QList<Subtit
         combo->hide();
     }
 #endif
+    armarFormatos();
     if (formatos.isEmpty()) {
         ui->grupoCalidad->hide();      // el sitio no informó calidades: se baja la mejor
     } else {
         connect(ui->comboCalidad, &QComboBox::currentIndexChanged, this, &DialogoPistas::marcarCodecsDisponibles);
         connect(ui->comboVcodec, &QComboBox::currentIndexChanged, this, &DialogoPistas::marcarCodecsDisponibles);
-        marcarCodecsDisponibles();
     }
+    elegirContenedor(QStringLiteral("mkv"));     // MKV de entrada (lo de siempre)
 
     // ── Pistas de audio y subtítulos, en el orden de OpcionesPistas ──
     const QList<OpcionesPistas::FilaIdioma> filasAudio = OpcionesPistas::filasAudio(audios);
@@ -192,7 +204,155 @@ Eleccion DialogoPistas::eleccion() const
     e.calidad = ui->comboCalidad->currentData().toInt();
     e.vcodec = ui->comboVcodec->currentData().toString();
     e.acodec = ui->comboAcodec->currentData().toString();
+    e.contenedor = contenedorElegido;
     return e;
+}
+
+// Formato del archivo: una tarjeta por formato, con sus ventajas y desventajas (como las de
+// «Elegí un reproductor» de Bodrio). Se elige con el botón o tocando cualquier parte de la tarjeta.
+void DialogoPistas::armarFormatos()
+{
+    auto *grupo = new QGroupBox(tr("Formato del archivo"), this);
+    auto *fila = new QBoxLayout(QBoxLayout::LeftToRight, grupo);
+#ifdef Q_OS_ANDROID
+    fila->setDirection(QBoxLayout::TopToBottom);    // en el celular no entran una al lado de la otra
+#endif
+    fila->setSpacing(10);
+    for (const OpcionesPistas::TarjetaContenedor &t : OpcionesPistas::tarjetasContenedor()) {
+        auto *marco = new QFrame(grupo);
+        marco->setProperty("tarjeta", true);
+        marco->setProperty("contenedor", t.id);
+        marco->setMinimumWidth(220);
+        // Que nunca se achiquen por debajo de lo que necesitan sus textos (las listas de abajo sí pueden)
+        marco->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+        marco->setCursor(Qt::PointingHandCursor);
+        marco->installEventFilter(this);
+        auto *v = new QVBoxLayout(marco);
+        v->setContentsMargins(14, 12, 14, 12);
+        v->setSpacing(6);
+
+        auto *cabeza = new QHBoxLayout;
+        auto *nombre = new QLabel(t.nombre, marco);
+        QFont f = nombre->font();
+        f.setPointSizeF(f.pointSizeF() * 1.35);
+        f.setBold(true);
+        nombre->setFont(f);
+        cabeza->addWidget(nombre);
+        cabeza->addStretch();
+        if (t.recomendado) {
+            auto *chip = new QLabel(tr("Recomendado"), marco);
+            tema::marcarChip(chip, tema::Estado::Acento);
+            cabeza->addWidget(chip);
+        }
+        v->addLayout(cabeza);
+
+        auto *descripcion = new QLabel(t.descripcion, marco);
+        descripcion->setWordWrap(true);
+        v->addWidget(descripcion);
+        v->addSpacing(2);
+
+        for (const OpcionesPistas::Punto &p : t.puntos) {
+            auto *h = new QHBoxLayout;
+            h->setSpacing(8);
+            auto *icono = new QLabel(marco);
+            icono->setPixmap(tema::pixmap(p.bueno ? QStringLiteral("listo") : QStringLiteral("aviso"), 16,
+                                          tema::color(p.bueno ? tema::Estado::Ok : tema::Estado::Aviso), devicePixelRatioF()));
+            icono->setAlignment(Qt::AlignTop);
+            icono->setContentsMargins(0, 2, 0, 0);
+            h->addWidget(icono);
+            auto *etiqueta = new QLabel(p.texto, marco);
+            etiqueta->setWordWrap(true);
+            h->addWidget(etiqueta, 1);
+            v->addLayout(h);
+        }
+        v->addStretch();
+
+        auto *extension = new QLabel(tr("Archivo .%1").arg(t.id), marco);
+        extension->setProperty("secundario", true);
+        v->addWidget(extension);
+
+        auto *boton = new QPushButton(marco);
+        boton->setAutoDefault(false);       // Enter sigue siendo «Descargar»
+        connect(boton, &QPushButton::clicked, this, [this, id = t.id] { elegirContenedor(id); });
+        v->addWidget(boton);
+
+        tarjetas << marco;
+        botonesFormato << boton;
+        fila->addWidget(marco, 1);
+    }
+    grupo->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+
+    // Con las tarjetas, todo junto no entra en una pantalla chica (la laptop tiene 768 px de alto):
+    // los recuadros van en un área que se desplaza y la ayuda y los botones quedan fijos abajo
+    auto *contenido = new QWidget;
+    auto *columna = new QVBoxLayout(contenido);
+    columna->setContentsMargins(0, 0, 8, 0);
+    columna->addWidget(grupo);
+    for (QWidget *w : {static_cast<QWidget *>(ui->grupoCalidad), static_cast<QWidget *>(ui->grupoAudios),
+                       static_cast<QWidget *>(ui->grupoSubtitulos)}) {
+        ui->layoutPrincipal->removeWidget(w);
+        columna->addWidget(w);
+    }
+    ui->listaAudios->setMinimumHeight(90);
+    ui->listaSubtitulos->setMinimumHeight(140);
+    auto *desplazable = new QScrollArea(this);
+    desplazable->setWidgetResizable(true);
+    desplazable->setFrameShape(QFrame::NoFrame);
+    desplazable->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    desplazable->setWidget(contenido);
+    desplazable->viewport()->setAutoFillBackground(false);
+    contenido->setAutoFillBackground(false);
+    ui->layoutPrincipal->insertWidget(0, desplazable, 1);
+#ifndef Q_OS_ANDROID
+    // Que entren las tres tarjetas una al lado de la otra y, si la pantalla da, todo sin desplazar
+    const int altoPantalla = screen() ? screen()->availableGeometry().height() : 900;
+    resize(qMax(width(), 880), qMin(1000, altoPantalla - 60));
+#endif
+}
+
+void DialogoPistas::elegirContenedor(const QString &id)
+{
+    contenedorElegido = OpcionesPistas::contenedor(id);
+    for (int i = 0; i < tarjetas.size(); ++i) {
+        const bool elegida = tarjetas.at(i)->property("contenedor").toString() == contenedorElegido;
+        tarjetas.at(i)->setProperty("elegida", elegida);
+        tarjetas.at(i)->style()->unpolish(tarjetas.at(i));
+        tarjetas.at(i)->style()->polish(tarjetas.at(i));
+        QPushButton *boton = botonesFormato.at(i);
+        boton->setText(elegida ? tr("Elegido") : tr("Usar %1").arg(OpcionesPistas::nombreContenedor(tarjetas.at(i)->property("contenedor").toString())));
+        boton->setIcon(elegida ? tema::icono(QStringLiteral("listo")) : QIcon());
+        tema::marcarPrimario(boton, elegida);
+    }
+    marcarCodecsDisponibles();
+}
+
+// Un clic en cualquier parte de una tarjeta de formato la elige
+bool DialogoPistas::eventFilter(QObject *objeto, QEvent *evento)
+{
+    // Qt no le da a una ventana el alto que piden los textos con salto de línea según el ancho:
+    // cada vez que una tarjeta cambia de ancho se le fija el alto mínimo que necesita con ese ancho
+    if (evento->type() == QEvent::Resize) {
+        if (auto *marco = qobject_cast<QFrame *>(objeto); marco && tarjetas.contains(marco) && marco->layout()) {
+            marco->setMinimumHeight(marco->layout()->totalHeightForWidth(marco->width()));
+            // Y el recuadro «Formato del archivo», el alto de la tarjeta más alta (tampoco lo calcula solo)
+            QWidget *grupo = marco->parentWidget();
+            const auto *fila = qobject_cast<QBoxLayout *>(grupo->layout());
+            const bool apiladas = fila && fila->direction() == QBoxLayout::TopToBottom;
+            int alto = 0;
+            for (const QFrame *t : std::as_const(tarjetas))
+                alto = apiladas ? alto + t->minimumHeight() + fila->spacing() : qMax(alto, t->minimumHeight());
+            const QMargins m = grupo->layout()->contentsMargins();
+            const QMargins g = grupo->contentsMargins();     // el lugar del título
+            grupo->setMinimumHeight(alto + m.top() + m.bottom() + g.top() + g.bottom());
+        }
+    }
+    if (evento->type() == QEvent::MouseButtonRelease && static_cast<QMouseEvent *>(evento)->button() == Qt::LeftButton) {
+        if (auto *marco = qobject_cast<QFrame *>(objeto); marco && tarjetas.contains(marco)) {
+            elegirContenedor(marco->property("contenedor").toString());
+            return true;
+        }
+    }
+    return QDialog::eventFilter(objeto, evento);
 }
 
 QString DialogoPistas::nombreCodec(const QString &familia)
@@ -202,19 +362,36 @@ QString DialogoPistas::nombreCodec(const QString &familia)
 
 // Con una calidad elegida, los códecs de video que no existen en ella se marcan: si se
 // eligen igual, se baja ese códec en la calidad más cercana por debajo (o la calidad con
-// otro códec), nunca falla. Debajo se explica qué se va a bajar.
+// otro códec), nunca falla. Los que no entran en el formato elegido no se pueden elegir (si
+// estaba elegido uno, vuelve a «Cualquiera»). Debajo se explica qué se va a bajar.
 void DialogoPistas::marcarCodecsDisponibles()
 {
     const int alto = ui->comboCalidad->currentData().toInt();
-    for (int i = 1; i < ui->comboVcodec->count(); ++i)
-        ui->comboVcodec->setItemText(i, OpcionesPistas::textoCodecVideo(ui->comboVcodec->itemData(i).toString(), alto, formatos));
+    for (QComboBox *combo : {ui->comboVcodec, ui->comboAcodec}) {
+        auto *modelo = qobject_cast<QStandardItemModel *>(combo->model());
+        for (int i = 1; i < combo->count(); ++i) {
+            const QString familia = combo->itemData(i).toString();
+            combo->setItemText(i, combo == ui->comboVcodec
+                                      ? OpcionesPistas::textoCodecVideo(familia, alto, formatos, contenedorElegido)
+                                      : OpcionesPistas::textoCodecAudio(familia, contenedorElegido));
+            if (modelo)
+                modelo->item(i)->setEnabled(OpcionesPistas::entraEn(familia, contenedorElegido));
+        }
+        if (!OpcionesPistas::entraEn(combo->currentData().toString(), contenedorElegido))
+            combo->setCurrentIndex(0);
 #ifdef Q_OS_ANDROID
-    if (auto *opciones = findChild<QListWidget *>(QStringLiteral("comboVcodecOpciones"))) {
-        for (int i = 0; i < opciones->count() && i < ui->comboVcodec->count(); ++i)
-            opciones->item(i)->setText(ui->comboVcodec->itemText(i));
-    }
+        if (auto *opciones = findChild<QListWidget *>(combo->objectName() + QStringLiteral("Opciones"))) {
+            for (int i = 0; i < opciones->count() && i < combo->count(); ++i) {
+                opciones->item(i)->setText(combo->itemText(i));
+                const bool entra = OpcionesPistas::entraEn(combo->itemData(i).toString(), contenedorElegido);
+                opciones->item(i)->setFlags(entra ? Qt::ItemIsEnabled | Qt::ItemIsSelectable : Qt::NoItemFlags);
+            }
+            opciones->setCurrentRow(combo->currentIndex());
+        }
 #endif
-    ui->etiquetaCalidad->setText(OpcionesPistas::explicacion(alto, ui->comboVcodec->currentData().toString(), formatos));
+    }
+    ui->etiquetaCalidad->setText(OpcionesPistas::explicacion(alto, ui->comboVcodec->currentData().toString(), formatos,
+                                                            contenedorElegido));
 }
 
 // Muestra las filas que coinciden con el filtro. Las traducciones automáticas a otros
