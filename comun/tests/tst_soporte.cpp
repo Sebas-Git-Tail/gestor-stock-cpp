@@ -9,12 +9,16 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPlainTextEdit>
 #include <QProcess>
+#include <QScrollBar>
 #include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextLayout>
 #include <QtTest>
 
 #include <csignal>
@@ -181,6 +185,21 @@ private slots:
         // Que se arme (Widgets) con lo que haya
         VentanaNovedades v(false);
         QVERIFY(v.findChild<QTextBrowser *>());
+    }
+
+    void elInformeBajaDeRenglon()
+    {
+        // Un texto largo, sin Enter, entra en varios renglones y no hay que moverse de costado para leerlo
+        DialogoInforme d;
+        d.show();
+        auto *campo = d.findChild<QPlainTextEdit *>();
+        QVERIFY(campo);
+        const QString largo = QStringLiteral("Hola, quería contar algo bastante largo. ").repeated(8);
+        campo->setPlainText(largo);
+        QCoreApplication::processEvents();
+        QVERIFY(campo->document()->firstBlock().layout()->lineCount() > 2);
+        QCOMPARE(campo->horizontalScrollBar()->maximum(), 0);
+        QCOMPARE(d.comentario(), largo);     // se manda tal cual, sin Enter de más
     }
 
     void limpiaLoPersonal()

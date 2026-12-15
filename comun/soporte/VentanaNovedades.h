@@ -7,6 +7,7 @@
 
 #include <QDialog>
 
+class QPlainTextEdit;
 class QToolButton;
 
 namespace soporte {
@@ -26,6 +27,17 @@ public:
 QToolButton *botonNovedades(QWidget *ventana);
 void novedadesAlAbrir(QWidget *ventana);
 void mostrarNovedades(QWidget *ventana, bool soloNuevas = false);
+// El cuadro donde se cuenta qué pasó: el texto baja de renglón solo (QInputDialog lo dejaba todo en una línea)
+class DialogoInforme : public QDialog
+{
+    Q_OBJECT
+public:
+    explicit DialogoInforme(QWidget *parent = nullptr);
+    QString comentario() const;
+
+private:
+    QPlainTextEdit *campo;
+};
 // Pide un comentario (opcional) y manda el informe; avisa cómo salió
 void enviarInformeFallas(QWidget *ventana);
 

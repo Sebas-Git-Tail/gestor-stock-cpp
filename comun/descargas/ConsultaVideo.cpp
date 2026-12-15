@@ -1,5 +1,7 @@
 #include "ConsultaVideo.h"
+#include "OpcionesPistas.h"
 
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -195,13 +197,41 @@ QStringList argumentosConsulta()
             QStringLiteral("--playlist-items"), QStringLiteral("1")};
 }
 
+namespace {
+
+// Lo que entra en cada formato (OpcionesPistas::entraEn), como filtro de yt-dlp. En MP4 también vale un códec
+// que el sitio no informa (suele ser un .mp4 de los de siempre); en WebM no, porque si no entra, falla al unir.
+QString compatVideo(const QString &contenedor)
+{
+    if (contenedor == u"mp4") return QStringLiteral("[vcodec~=?'^(avc[13]|h264|hev1|hvc1|hevc|h265|av01|vp0?9)']");
+    if (contenedor == u"webm") return QStringLiteral("[vcodec~='^(vp0?[89]|av01)']");
+    return {};
+}
+
+QString compatAudio(const QString &contenedor)
+{
+    if (contenedor == u"mp4") return QStringLiteral("[acodec~=?'^(mp4a|aac|mp3|opus|flac|ac-?3|ec-?3|eac3)']");
+    if (contenedor == u"webm") return QStringLiteral("[acodec~='^(opus|vorbis)']");
+    return {};
+}
+
+} // namespace
+
 QStringList argumentosEleccion(const Eleccion &eleccion, const QString &carpetaSubtitulos)
 {
-    // Los videos siempre en MKV: une video y audio en MKV y pasa a MKV lo que venga en un solo archivo
-    QStringList argumentos{QStringLiteral("--merge-output-format"), QStringLiteral("mkv"),
-                           QStringLiteral("--remux-video"), QStringLiteral("mkv")};
+    // El formato elegido (MKV si no se eligió): une video y audio en él y pasa a él lo que venga en un solo archivo
+    const QString contenedor = OpcionesPistas::contenedor(eleccion.contenedor);
+    QStringList argumentos{QStringLiteral("--merge-output-format"), contenedor,
+                           QStringLiteral("--remux-video"), contenedor};
+    if (contenedor == u"mp4") {
+        // Que se vea en todos lados (Discord, WhatsApp, celulares): H.264 y AAC antes que lo demás
+        argumentos << QStringLiteral("-S") << QStringLiteral("vcodec:h264,acodec:aac");
+    } else if (contenedor == u"webm") {
+        // WebM no lleva carátula: con --embed-thumbnail yt-dlp marca la descarga como fallida
+        argumentos << QStringLiteral("--no-embed-thumbnail");
+    }
 
-    // Subtítulos elegidos: incrustados (se activan desde el reproductor)
+    // Subtítulos elegidos: incrustados (se activan desde el reproductor). WebM solo acepta WebVTT
     QStringList subtitulos;
     for (const QString &idioma : eleccion.subtitulos) {
         if (idiomaValido(idioma))
@@ -211,38 +241,52 @@ QStringList argumentosEleccion(const Eleccion &eleccion, const QString &carpetaS
         argumentos << QStringLiteral("--write-subs") << QStringLiteral("--write-auto-subs") << QStringLiteral("--embed-subs")
                    << QStringLiteral("--sub-langs") << subtitulos.join(u',')
                    << QStringLiteral("-o") << QStringLiteral("subtitle:%1/%(id)s.%(ext)s").arg(carpetaSubtitulos);
+        if (contenedor == u"webm")
+            argumentos << QStringLiteral("--convert-subs") << QStringLiteral("vtt");
     }
 
-    // Selector de formatos: de lo más parecido a lo pedido a lo menos (como Descargar.sh)
+    // Selector de formatos: de lo más parecido a lo pedido a lo menos (como Descargar.sh). Un códec que no
+    // entra en el formato elegido no se tiene en cuenta, y todas las alternativas llevan lo que entra en él.
     QStringList idiomas;
     for (const QString &idioma : eleccion.audios) {
         if (idiomaValido(idioma))
             idiomas << idioma;
     }
     const QString alto = eleccion.calidad > 0 ? QStringLiteral("[height<=%1]").arg(eleccion.calidad) : QString();
-    const QString vcodec = filtroVcodec(eleccion.vcodec);
-    const QString acodec = filtroAcodec(eleccion.acodec);
+    const QString vcodec = OpcionesPistas::entraEn(eleccion.vcodec, contenedor) ? filtroVcodec(eleccion.vcodec) : QString();
+    const QString acodec = OpcionesPistas::entraEn(eleccion.acodec, contenedor) ? filtroAcodec(eleccion.acodec) : QString();
+    const QString cv = compatVideo(contenedor);
+    const QString ca = compatAudio(contenedor);
     // «bv» y no «bv*»: bv* acepta formatos que ya traen audio y entonces no se les puede sumar otro
-    if (!(alto + vcodec + acodec).isEmpty() || !idiomas.isEmpty()) {
-        const QString pedido = QStringLiteral("bv") + alto + vcodec;
-        const QString soloAlto = QStringLiteral("bv") + alto;
+    if (!(alto + vcodec + acodec + cv).isEmpty() || !idiomas.isEmpty()) {
+        const QString pedido = QStringLiteral("bv") + alto + vcodec + cv;
+        const QString soloAlto = QStringLiteral("bv") + alto + cv;
         QString selector;
         if (!idiomas.isEmpty()) {
-            selector += conIdiomas(pedido, acodec, idiomas);
+            selector += conIdiomas(pedido, acodec + ca, idiomas);
             if (!(vcodec + acodec).isEmpty())
-                selector += conIdiomas(soloAlto, {}, idiomas);
+                selector += conIdiomas(soloAlto, ca, idiomas);
             argumentos << QStringLiteral("--audio-multistreams");
         }
         if (!acodec.isEmpty())
-            selector += pedido + QStringLiteral("+ba") + acodec + u'/';
-        selector += pedido + QStringLiteral("+ba/");
+            selector += pedido + QStringLiteral("+ba") + acodec + ca + u'/';
+        selector += pedido + QStringLiteral("+ba") + ca + u'/';
         if (!(alto + vcodec).isEmpty())
-            selector += QStringLiteral("b") + alto + vcodec + u'/';    // video y audio juntos (algunos sitios)
+            selector += QStringLiteral("b") + alto + vcodec + cv + ca + u'/';    // video y audio juntos (algunos sitios)
         if (!vcodec.isEmpty())
-            selector += soloAlto + QStringLiteral("+ba/");
+            selector += soloAlto + QStringLiteral("+ba") + ca + u'/';
         if (!alto.isEmpty() && !vcodec.isEmpty())
-            selector += QStringLiteral("b") + alto + u'/';
-        argumentos << QStringLiteral("-f") << selector + QStringLiteral("bv*+ba/b");
+            selector += QStringLiteral("b") + alto + cv + ca + u'/';
+        argumentos << QStringLiteral("-f") << selector + QStringLiteral("bv*") + cv + QStringLiteral("+ba") + ca
+                                                       + QStringLiteral("/b") + cv + ca;
     }
     return argumentos;
+}
+
+QString explicarFallo(const QString &mensaje, const QString &contenedor)
+{
+    if (OpcionesPistas::contenedor(contenedor) == u"webm" && mensaje.contains(QLatin1String("Requested format is not available")))
+        return QCoreApplication::translate("DialogoPistas",
+                                           "Este video no viene en VP9 o AV1 con Opus, así que no entra en WebM: bajalo en MKV o MP4.");
+    return mensaje;
 }

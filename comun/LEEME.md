@@ -5,7 +5,7 @@ Código que comparten mis programas en C++ / Qt 6, para no tener la misma copia 
 
 | Carpeta | Qué tiene | Lo usan |
 |---|---|---|
-| `descargas/` | Diálogo de pistas de audio, subtítulos y calidad (`DialogoPistas`), lectura de `yt-dlp -J` y opciones para bajar en MKV (`ConsultaVideo`), resumen de una simulación de rsync (`ResumenSimulacion`) | Arch-Linux-Manager, Android-Manager, Windows-Manager |
+| `descargas/` | Diálogo de formato del archivo (tarjetas MKV/MP4/WebM), calidad, pistas de audio y subtítulos (`DialogoPistas`), lectura de `yt-dlp -J` y opciones para bajar en ese formato (`ConsultaVideo`), resumen de una simulación de rsync (`ResumenSimulacion`) | Arch-Linux-Manager, Android-Manager, Windows-Manager |
 | `red/` | Pedidos HTTP(S) que andan igual en la PC y en Android (`ClienteHttp`), datos del servidor desde `servidor.json` (`ConfigServidor`), aviso de versión nueva desde GitHub (`Actualizaciones`) | Android-Manager, Windows-Manager, Bodrio Supremo |
 | `sinc/` | Sincronización PC ↔ celular **cifrada** (`ServidorSincBase`, `ClienteSincBase`) | gestor-stock-cpp, ingresos-gastos |
 | `apps/` | Catálogo de los programas, **actualizarse sola** e **instalar las otras apps** (`Actualizador`, `ModeloApps` para QML y Widgets, `PanelApps`/`DialogoApps`, `avisarActualizaciones`) | todos |

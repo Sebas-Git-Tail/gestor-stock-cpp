@@ -35,4 +35,5 @@ struct Eleccion
     int calidad = 0;            // altura máxima; 0 = la mejor
     QString vcodec;             // familia de video preferida
     QString acodec;             // familia de audio preferida: opus, aac, vorbis, mp3, ac3, eac3 o flac
+    QString contenedor;         // formato del archivo: mkv (o vacío, lo de siempre), mp4 o webm
 };

@@ -47,6 +47,7 @@ endif()
 
 if(COMUN_DESCARGAS)
     set(COMUN_DESCARGAS_NUCLEO ON)
+    set(COMUN_UI ON)        # las tarjetas de «Formato del archivo» usan el tema
 endif()
 
 if(COMUN_DESCARGAS_NUCLEO)
@@ -65,7 +66,7 @@ if(COMUN_DESCARGAS)
     add_library(comun_descargas STATIC
         descargas/DialogoPistas.cpp descargas/DialogoPistas.h descargas/DialogoPistas.ui)
     set_target_properties(comun_descargas PROPERTIES AUTOMOC ON AUTOUIC ON)
-    target_link_libraries(comun_descargas PUBLIC comun_descargas_nucleo Qt6::Widgets)
+    target_link_libraries(comun_descargas PUBLIC comun_descargas_nucleo comun_ui Qt6::Widgets)
 endif()
 
 if(COMUN_RED)

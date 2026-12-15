@@ -28,7 +28,7 @@ private slots:
         QVERIFY(r.borradosOmitidos());
     }
 
-    void siempreMkv()
+    void mkvDeEntrada()
     {
         Eleccion e;
         e.calidad = 720;
@@ -36,10 +36,66 @@ private slots:
         e.acodec = QStringLiteral("opus");
         e.subtitulos = {QStringLiteral("es")};
         const QStringList a = argumentosEleccion(e, QStringLiteral("/tmp/subs"));
-        QVERIFY(a.join(u' ').contains(QStringLiteral("mkv")));
+        QCOMPARE(a.mid(0, 4), (QStringList{QStringLiteral("--merge-output-format"), QStringLiteral("mkv"),
+                                           QStringLiteral("--remux-video"), QStringLiteral("mkv")}));
         QVERIFY(a.join(u' ').contains(QStringLiteral("720")));
+        QVERIFY(!a.contains(QStringLiteral("-S")));
+        QVERIFY(!a.contains(QStringLiteral("--no-embed-thumbnail")));
         QCOMPARE(familiaVideo(QStringLiteral("avc1.64001F")), QStringLiteral("h264"));
         QCOMPARE(familiaAudio(QStringLiteral("opus")), QStringLiteral("opus"));
+        // Sin nada elegido, lo de siempre: sin selector
+        QVERIFY(!argumentosEleccion({}, QStringLiteral("/tmp/subs")).contains(QStringLiteral("-f")));
+    }
+
+    // MP4 y WebM: formato, lo que entra en cada uno y el selector
+    void otrosContenedores()
+    {
+        Eleccion mp4;
+        mp4.contenedor = QStringLiteral("mp4");
+        QStringList a = argumentosEleccion(mp4, QStringLiteral("/tmp/subs"));
+        QCOMPARE(a.at(1), QStringLiteral("mp4"));
+        QCOMPARE(a.at(3), QStringLiteral("mp4"));
+        QCOMPARE(a.at(a.indexOf(QStringLiteral("-S")) + 1), QStringLiteral("vcodec:h264,acodec:aac"));
+        // Aunque no se eligió nada, el selector deja afuera lo que no entra en MP4
+        const QString selector = a.at(a.indexOf(QStringLiteral("-f")) + 1);
+        QVERIFY(selector.startsWith(QStringLiteral("bv[vcodec~=?'^(avc")));
+        QVERIFY(selector.endsWith(QStringLiteral("eac3)']")));
+
+        Eleccion webm;
+        webm.contenedor = QStringLiteral("webm");
+        webm.vcodec = QStringLiteral("h264");       // no entra: no se tiene en cuenta
+        webm.subtitulos = {QStringLiteral("es")};
+        a = argumentosEleccion(webm, QStringLiteral("/tmp/subs"));
+        QCOMPARE(a.at(1), QStringLiteral("webm"));
+        QVERIFY(a.contains(QStringLiteral("--no-embed-thumbnail")));
+        QCOMPARE(a.at(a.indexOf(QStringLiteral("--convert-subs")) + 1), QStringLiteral("vtt"));
+        const QString selectorWebm = a.at(a.indexOf(QStringLiteral("-f")) + 1);
+        QVERIFY(!selectorWebm.contains(QStringLiteral("avc")));
+        QCOMPARE(selectorWebm, QStringLiteral("bv[vcodec~='^(vp0?[89]|av01)']+ba[acodec~='^(opus|vorbis)']/"
+                                              "bv*[vcodec~='^(vp0?[89]|av01)']+ba[acodec~='^(opus|vorbis)']/"
+                                              "b[vcodec~='^(vp0?[89]|av01)'][acodec~='^(opus|vorbis)']"));
+
+        // El error de yt-dlp cuando nada entra en WebM se explica; los demás quedan igual
+        const QString sinFormato = QStringLiteral("[youtube] x: Requested format is not available");
+        QVERIFY(explicarFallo(sinFormato, QStringLiteral("webm")).contains(QStringLiteral("MKV o MP4")));
+        QCOMPARE(explicarFallo(sinFormato, QStringLiteral("mkv")), sinFormato);
+
+        using namespace OpcionesPistas;
+        QCOMPARE(contenedor(QString()), QStringLiteral("mkv"));
+        QCOMPARE(contenedor(QStringLiteral("avi")), QStringLiteral("mkv"));
+        QCOMPARE(contenedores(), (QStringList{QStringLiteral("mkv"), QStringLiteral("mp4"), QStringLiteral("webm")}));
+        QVERIFY(entraEn(QStringLiteral("vp8"), QStringLiteral("mkv")));
+        QVERIFY(!entraEn(QStringLiteral("vp8"), QStringLiteral("mp4")));
+        QVERIFY(!entraEn(QStringLiteral("vorbis"), QStringLiteral("mp4")));
+        QVERIFY(entraEn(QStringLiteral("opus"), QStringLiteral("mp4")));
+        QVERIFY(!entraEn(QStringLiteral("aac"), QStringLiteral("webm")));
+        QVERIFY(entraEn(QString(), QStringLiteral("webm")));     // «Cualquiera» siempre vale
+        QCOMPARE(textoCodecAudio(QStringLiteral("aac"), QStringLiteral("webm")), QStringLiteral("AAC — no entra en WebM"));
+        const QList<TarjetaContenedor> tarjetas = tarjetasContenedor();
+        QCOMPARE(tarjetas.size(), 3);
+        QCOMPARE(tarjetas.at(0).id, QStringLiteral("mkv"));
+        QVERIFY(tarjetas.at(0).recomendado && !tarjetas.at(1).recomendado && !tarjetas.at(2).recomendado);
+        QVERIFY(explicacion(0, {}, {}, QStringLiteral("mp4")).startsWith(QStringLiteral("El archivo queda en MP4")));
     }
 
     // Lo que muestra el diálogo de pistas (Widgets y QML): orden, nombres y avisos

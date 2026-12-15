@@ -8,8 +8,8 @@
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QTextBrowser>
@@ -107,13 +107,55 @@ void novedadesAlAbrir(QWidget *ventana)
     });
 }
 
+DialogoInforme::DialogoInforme(QWidget *parent) : QDialog(parent)
+{
+    setWindowTitle(tr("Enviar informe de fallas"));
+    auto *capa = new QVBoxLayout(this);
+    capa->setContentsMargins(20, 18, 20, 16);
+    capa->setSpacing(12);
+
+    auto *texto = new QLabel(tr("Contá qué pasó (opcional). Se manda junto con el registro de la app, sin tus datos:"), this);
+    texto->setWordWrap(true);
+    capa->addWidget(texto);
+
+    campo = new QPlainTextEdit(this);
+    campo->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    campo->setTabChangesFocus(true);
+    texto->setBuddy(campo);
+    capa->addWidget(campo, 1);
+
+    auto *botones = new QHBoxLayout;
+    botones->addStretch(1);
+    auto *cancelar = new QPushButton(tr("Cancelar"), this);
+    cancelar->setAutoDefault(false);
+    connect(cancelar, &QPushButton::clicked, this, &QDialog::reject);
+    botones->addWidget(cancelar);
+    auto *enviar = new QPushButton(tr("Enviar"), this);
+    tema::marcarPrimario(enviar);
+    enviar->setDefault(true);
+    connect(enviar, &QPushButton::clicked, this, &QDialog::accept);
+    botones->addWidget(enviar);
+    capa->addLayout(botones);
+
+    resize(460, 280);
+    campo->setFocus();
+}
+
+QString DialogoInforme::comentario() const
+{
+    return campo->toPlainText();
+}
+
 void enviarInformeFallas(QWidget *ventana)
 {
-    bool ok = false;
-    const QString comentario = QInputDialog::getMultiLineText(ventana, QObject::tr("Enviar informe de fallas"),
-        QObject::tr("Contá qué pasó (opcional). Se manda junto con el registro de la app, sin tus datos:"),
-        QString(), &ok);
-    if (!ok)
+    // QPointer: si la ventana se cierra con el cuadro abierto, se lo lleva con ella
+    QPointer<DialogoInforme> dialogo = new DialogoInforme(ventana);
+    const bool aceptado = dialogo->exec() == QDialog::Accepted;
+    if (!dialogo)
+        return;
+    const QString comentario = dialogo->comentario();
+    delete dialogo;
+    if (!aceptado)
         return;
     Fallas &f = Fallas::instancia();
     QPointer<QWidget> v(ventana);

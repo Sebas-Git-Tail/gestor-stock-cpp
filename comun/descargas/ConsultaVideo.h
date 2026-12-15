@@ -3,7 +3,7 @@
 //  - OfertaVideo lee la respuesta de «yt-dlp -J» (qué pistas de audio, subtítulos, calidades y
 //    códecs ofrece cada video), como hace --pistas.
 //  - argumentosEleccion() arma las opciones de yt-dlp para descargar lo elegido en el diálogo,
-//    siempre en MKV, con el mismo selector de formatos que Descargar.sh.
+//    en el formato elegido (MKV, MP4 o WebM), con el mismo selector de formatos que Descargar.sh.
 // Es el mismo archivo en Windows-Manager y Android-Manager.
 
 #pragma once
@@ -33,9 +33,14 @@ struct OfertaVideo
 // Argumentos de yt-dlp para la consulta de una URL (antes de la URL): -J y un solo video
 QStringList argumentosConsulta();
 
-// Opciones de yt-dlp para un video: MKV, subtítulos incrustados y selector de formatos.
+// Opciones de yt-dlp para un video: formato del archivo (MKV si no se eligió otro), subtítulos
+// incrustados y selector de formatos. Van DESPUÉS de las opciones de siempre (--embed-thumbnail…),
+// porque en WebM la apagan con --no-embed-thumbnail.
 // carpetaSubtitulos: donde quedan los .vtt sueltos (temporal, para que no queden junto al video)
 QStringList argumentosEleccion(const Eleccion &eleccion, const QString &carpetaSubtitulos);
+
+// El error de yt-dlp, explicado si es por el formato elegido (WebM sin VP9/AV1 y Opus)
+QString explicarFallo(const QString &mensaje, const QString &contenedor);
 
 // Familias de códecs como las informa la consulta (vacío si no se conoce)
 QString familiaVideo(const QString &codec);

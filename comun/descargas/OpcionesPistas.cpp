@@ -176,18 +176,88 @@ QStringList familiasAudio(const QStringList &codecsAudio)
 // Con una calidad elegida, los códecs de video que no existen en ella se marcan: si se eligen
 // igual, se baja ese códec en la calidad más cercana por debajo (o la calidad con otro códec),
 // nunca falla
-QString textoCodecVideo(const QString &familia, int alto, const QList<FormatoVideo> &formatos)
+QString textoCodecVideo(const QString &familia, int alto, const QList<FormatoVideo> &formatos, const QString &cont)
 {
+    if (!entraEn(familia, cont))
+        return tr("%1 — no entra en %2").arg(nombreCodec(familia), nombreContenedor(cont));
     if (alto == 0 || enEseAlto(alto, formatos).contains(familia))
         return nombreCodec(familia);
     return tr("%1 — no está en %2p").arg(nombreCodec(familia)).arg(alto);
 }
 
-QString explicacion(int alto, const QString &vcodec, const QList<FormatoVideo> &formatos)
+QString textoCodecAudio(const QString &familia, const QString &cont)
 {
-    if (!vcodec.isEmpty() && alto != 0 && !enEseAlto(alto, formatos).contains(vcodec))
+    if (!entraEn(familia, cont))
+        return tr("%1 — no entra en %2").arg(nombreCodec(familia), nombreContenedor(cont));
+    return nombreCodec(familia);
+}
+
+QString explicacion(int alto, const QString &vcodec, const QList<FormatoVideo> &formatos, const QString &cont)
+{
+    const QString c = contenedor(cont);
+    if (!vcodec.isEmpty() && entraEn(vcodec, c) && alto != 0 && !enEseAlto(alto, formatos).contains(vcodec))
         return tr("Se baja %1 en la mejor calidad que tenga por debajo de %2p.").arg(nombreCodec(vcodec)).arg(alto);
+    if (c == u"mp4")
+        return tr("El archivo queda en MP4. Con «Cualquiera» se prefiere H.264 y AAC, que se ven en todos lados "
+                  "(en YouTube, H.264 llega hasta 1080p).");
+    if (c == u"webm")
+        return tr("El archivo queda en WebM: solo VP9, AV1 o VP8 con Opus o Vorbis. Si un video no los tiene, "
+                  "no se puede bajar así.");
     return tr("El archivo queda en MKV. Si un video no tiene lo elegido, se baja lo más parecido.");
+}
+
+QString contenedor(const QString &pedido)
+{
+    return pedido == u"mp4" || pedido == u"webm" ? pedido : QStringLiteral("mkv");
+}
+
+QString nombreContenedor(const QString &pedido)
+{
+    const QString c = contenedor(pedido);
+    return c == u"webm" ? QStringLiteral("WebM") : c.toUpper();
+}
+
+QStringList contenedores()
+{
+    return {QStringLiteral("mkv"), QStringLiteral("mp4"), QStringLiteral("webm")};
+}
+
+// Lo que acepta cada formato sin convertir (lo que ffmpeg sabe meter adentro). MKV acepta todo.
+bool entraEn(const QString &familia, const QString &cont)
+{
+    const QString c = contenedor(cont);
+    if (familia.isEmpty() || c == u"mkv")
+        return true;
+    static const QStringList mp4{QStringLiteral("h264"), QStringLiteral("h265"), QStringLiteral("av1"), QStringLiteral("vp9"),
+                                 QStringLiteral("aac"), QStringLiteral("mp3"), QStringLiteral("opus"), QStringLiteral("flac"),
+                                 QStringLiteral("ac3"), QStringLiteral("eac3")};
+    static const QStringList webm{QStringLiteral("vp9"), QStringLiteral("av1"), QStringLiteral("vp8"),
+                                  QStringLiteral("opus"), QStringLiteral("vorbis")};
+    return (c == u"mp4" ? mp4 : webm).contains(familia);
+}
+
+QList<TarjetaContenedor> tarjetasContenedor()
+{
+    return {
+        {QStringLiteral("mkv"), QStringLiteral("MKV"), tr("Lo de siempre: guarda todo tal como viene."),
+         {{true, tr("Entra cualquier calidad, códec, audio y subtítulo")},
+          {true, tr("Varios idiomas de audio y subtítulos en un solo archivo")},
+          {false, tr("En Discord y WhatsApp no se ve: hay que descargarlo")},
+          {false, tr("Algunos celulares y televisores no lo abren")}},
+         true},
+        {QStringLiteral("mp4"), QStringLiteral("MP4"), tr("El más compatible: se ve en todos lados."),
+         {{true, tr("Se ve directo en Discord, WhatsApp y el navegador")},
+          {true, tr("Lo abren todos los celulares, televisores y programas")},
+          {true, tr("También lleva varios audios y subtítulos")},
+          {false, tr("Prefiere H.264: en YouTube, hasta 1080p")}},
+         false},
+        {QStringLiteral("webm"), QStringLiteral("WebM"), tr("El formato libre de la web."),
+         {{true, tr("Se ve directo en Discord y el navegador")},
+          {true, tr("Guarda la mejor calidad de YouTube (VP9 o AV1)")},
+          {false, tr("Algunos celulares y programas no lo abren")},
+          {false, tr("Sin carátula, y no sirve si el video no viene en VP9 o AV1")}},
+         false},
+    };
 }
 
 } // namespace OpcionesPistas
