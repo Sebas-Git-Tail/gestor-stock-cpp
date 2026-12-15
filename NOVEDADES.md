@@ -3,6 +3,14 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.13.1 (15/12/2026)
+- Las notas de cada producto se ven al dejar el mouse quieto sobre cualquier parte de su fila, no solo sobre el
+  nombre. También en la venta, en la compra y en la lista del buscador.
+- En la venta, el precio ya no tiene las flechitas de subir y bajar. Se puede seguir cambiando: se escribe.
+- En «Enviar informe de fallas», el texto baja de renglón solo y se lee completo.
+- Solo cambia la PC: el celular sigue igual (se pueden actualizar por separado).
+- [Sebastián] El cuadro del informe es DialogoInforme (comun-qt) en lugar de QInputDialog::getMultiLineText.
+
 ## 2.13.0 (05/12/2026)
 - Celular: la app es nueva por dentro. Se ve y se usa igual, con los mismos productos, ventas e historial, y
   sigue sincronizando con la PC como siempre: se actualiza encima sin perder nada.

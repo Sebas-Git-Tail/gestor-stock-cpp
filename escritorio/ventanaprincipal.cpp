@@ -352,7 +352,7 @@ void VentanaPrincipal::refrescar()
     const QList<Producto> productos = stock_->listar(filtro);
     const bool conVence = stock_->columnaActiva(CLAVE_VENCIMIENTO);     // sin esas columnas no hay avisos de vencimiento ni de stock bajo
     const bool conMinimo = stock_->columnaActiva(CLAVE_STOCK_MIN);
-    const int colNombre = columnaDe(CLAVE_NOMBRE), colVence = columnaDe(CLAVE_VENCIMIENTO);
+    const int colVence = columnaDe(CLAVE_VENCIMIENTO);
     int bajos = 0, vencidos = 0, porVencer = 0;
     int mostrados = 0;
     for (const Producto& p : productos) {
@@ -372,7 +372,6 @@ void VentanaPrincipal::refrescar()
             if (c.tipo == TipoColumna::Entero || c.tipo == TipoColumna::Numero) item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
             fila << item;
         }
-        if (colNombre >= 0 && !p.notas.isEmpty()) fila[colNombre]->setToolTip(p.notas);
 
         const bool bajo = conMinimo && p.stockMinimo > 0 && p.cantidad <= p.stockMinimo;
         static const ColoresFila vencido = colorFila(tema::Estado::Error, 0.30);
@@ -389,6 +388,13 @@ void VentanaPrincipal::refrescar()
             if (colVence >= 0) fila[colVence]->setToolTip(*dias == 0 ? tr("Vence hoy") : tr("Vence en %1 días").arg(*dias));
         } else if (bajo) {
             colores = &stockBajo;
+        }
+        // Las notas se ven al dejar el mouse sobre cualquier parte de la fila (debajo del aviso de vencimiento, si hay)
+        if (!p.notas.isEmpty()) {
+            for (auto* item : fila) {
+                const QString aviso = item->toolTip();
+                item->setToolTip((aviso.isEmpty() ? QString() : aviso + QLatin1Char('\n')) + tr("Notas: %1").arg(p.notas));
+            }
         }
         if (bajo) ++bajos;
         if (colores) {

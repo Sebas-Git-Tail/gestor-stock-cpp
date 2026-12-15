@@ -32,6 +32,8 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QToolTip>
+#include <QHelpEvent>
 #include <QTableView>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -1304,7 +1306,48 @@ private slots:
         p.notas = "En consignación";
         QVERIFY(stock_->actualizar(p).ok);
         DialogoOperacion d(TipoOperacion::Venta, stock_->listar(), {id(0)});
-        QVERIFY(d.findChild<QTableWidget*>("tablaLineas")->item(0, 0)->toolTip().contains("En consignación"));
+        auto* tabla = d.findChild<QTableWidget*>("tablaLineas");
+        for (int c = 0; c < tabla->columnCount(); ++c) {                             // en todo el renglón
+            QWidget* w = tabla->cellWidget(0, c);
+            QVERIFY2((w ? w->toolTip() : tabla->item(0, c)->toolTip()).contains("En consignación"), qPrintable(QString::number(c)));
+        }
+    }
+
+    void lasNotasSeVenEnTodaLaFila()
+    {
+        Producto p = *stock_->obtener(id(0));
+        p.notas = "Para armar";
+        p.vencimiento = QDate::currentDate().addDays(-3).toString(Qt::ISODate);
+        QVERIFY(stock_->actualizar(p).ok);
+        auto w = abrir();
+        const auto* modelo = w->tabla()->model();
+        const int fila = w->filaDe(id(0));
+        int avisos = 0;
+        for (int c = 0; c < modelo->columnCount(); ++c) {
+            const QString ayuda = modelo->index(fila, c).data(Qt::ToolTipRole).toString();
+            QVERIFY2(ayuda.contains("Para armar"), qPrintable(ayuda));
+            if (ayuda.contains("Vencido hace 3 días")) ++avisos;                     // el aviso de vencimiento sigue estando
+        }
+        QCOMPARE(avisos, 1);
+        QVERIFY(modelo->index(w->filaDe(id(1)), 0).data(Qt::ToolTipRole).toString().isEmpty());
+        // Y se muestra de verdad al dejar el mouse quieto sobre una columna que no es el nombre
+        const QPoint punto = w->tabla()->visualRect(modelo->index(fila, 3)).center();
+        QHelpEvent mouse(QEvent::ToolTip, punto, w->tabla()->viewport()->mapToGlobal(punto));
+        QApplication::sendEvent(w->tabla()->viewport(), &mouse);
+        QVERIFY(QToolTip::text().contains("Para armar"));
+        QToolTip::hideText();
+    }
+
+    void elPrecioDeLaVentaSeEscribeSinFlechitas()
+    {
+        DialogoOperacion d(TipoOperacion::Venta, stock_->listar(), {id(0)});
+        QDoubleSpinBox* precio = nullptr;
+        for (auto* s : d.findChild<QTableWidget*>("tablaLineas")->findChildren<QDoubleSpinBox*>()) precio = s;
+        QVERIFY(precio);
+        QCOMPARE(precio->buttonSymbols(), QAbstractSpinBox::NoButtons);
+        precio->selectAll();
+        QTest::keyClicks(precio, "1500");                                            // se sigue pudiendo cambiar
+        QCOMPARE(precio->value(), 1500.0);
     }
 };
 

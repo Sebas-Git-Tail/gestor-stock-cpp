@@ -61,6 +61,7 @@ DialogoOperacion::DialogoOperacion(TipoOperacion tipo, const QList<Producto>& pr
         auto* item = new QStandardItem(p.nombre + (precios.isEmpty() ? QString() : QStringLiteral(" — ") + precios)
                                        + QStringLiteral("  (stock %1)").arg(p.cantidad));
         item->setData(p.id, ROL_ID);
+        if (!p.notas.isEmpty()) item->setToolTip(tr("Notas: %1").arg(p.notas));
         item->setData(normalizarBusqueda(p.nombre + QLatin1Char(' ') + p.codigo + QLatin1Char(' ') + p.categoria + QLatin1Char(' ') + p.proveedor)
                           + QLatin1Char(' ') + (p.nombre + QLatin1Char(' ') + p.categoria).toLower(), ROL_COMPLETAR);
         modelo->appendRow(item);
@@ -218,6 +219,7 @@ void DialogoOperacion::agregarProducto(qint64 id)
         precio->setDecimals(2);
         precio->setRange(0, 1e9);
         precio->setPrefix(QStringLiteral("$ "));
+        precio->setButtonSymbols(QAbstractSpinBox::NoButtons);   // se escribe: las flechitas confundían
         precio->setValue(presentaciones->currentData().toDouble());
         tabla->setCellWidget(fila, ColPrecio, precio);
         connect(presentaciones, &QComboBox::currentIndexChanged, this, [presentaciones, precio](int) {
@@ -240,6 +242,17 @@ void DialogoOperacion::agregarProducto(qint64 id)
     auto* subtotal = new QTableWidgetItem;
     subtotal->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
     tabla->setItem(fila, ColSubtotal, subtotal);
+
+    // Las notas se ven al dejar el mouse sobre cualquier parte del renglón, no solo sobre el nombre
+    if (!p.notas.isEmpty()) {
+        const QString notas = tr("Notas: %1").arg(p.notas);
+        for (int c = 0; c < tabla->columnCount(); ++c) {
+            if (c == ColProducto) continue;                            // el nombre ya las muestra con el resto del detalle
+            const auto conNotas = [&notas](const QString& aviso) { return aviso.isEmpty() ? notas : aviso + QLatin1Char('\n') + notas; };
+            if (QWidget* w = tabla->cellWidget(fila, c)) w->setToolTip(conNotas(w->toolTip()));
+            else if (QTableWidgetItem* item = tabla->item(fila, c)) item->setToolTip(conNotas(item->toolTip()));
+        }
+    }
 
     tabla->selectRow(fila);
     recalcular();
