@@ -6,7 +6,7 @@ nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastiá
 ## 2.13.2 (22/12/2026)
 - En la venta, la columna «Producto» es el doble de ancha, para que los nombres largos se lean enteros, y ya no
   está la de vencimiento.
-- Si el producto que vas a vender está vencido o por vencer, lo dice al lado del nombre, en color. En la compra,
+- Si el producto que vas a vender está vencido o por vencer, lo dice delante del nombre, en color. En la compra,
   la columna de vencimiento sigue como siempre.
 - Solo cambia la PC: el celular sigue igual (se pueden actualizar por separado).
 

@@ -46,7 +46,7 @@ DialogoOperacion::DialogoOperacion(TipoOperacion tipo, const QList<Producto>& pr
     tabla->horizontalHeader()->setSectionResizeMode(ColProducto, QHeaderView::Stretch);
     if (venta_) {
         // Pedido de la tía (16/12): al vender no hace falta el vencimiento y el nombre del producto tiene que
-        // verse entero. Si está vencido o por vencer, se avisa al lado del nombre (ver agregarProducto).
+        // verse entero. Si está vencido o por vencer, se avisa delante del nombre (ver agregarProducto).
         tabla->setColumnHidden(ColVence, true);
         const QScreen* pantalla = parent ? parent->screen() : screen();
         resize(qMax(width(), qMin(1150, pantalla->availableGeometry().width() - 80)), height());
@@ -175,7 +175,6 @@ void DialogoOperacion::agregarProducto(qint64 id)
     if (!p.categoria.isEmpty()) detalle << p.categoria;
     if (!p.proveedor.isEmpty()) detalle << tr("Proveedor: %1").arg(p.proveedor);
     if (!p.notas.isEmpty()) detalle << tr("Notas: %1").arg(p.notas);   // lo que se anota en «Notas» al editar
-    nombre->setToolTip(detalle.join(QStringLiteral("\n")));
     tabla->setItem(fila, ColProducto, nombre);
 
     auto* stock = new QTableWidgetItem(QString::number(p.cantidad));
@@ -191,7 +190,9 @@ void DialogoOperacion::agregarProducto(qint64 id)
             vence->setForeground(tema::color(tema::Estado::Error));
             vence->setToolTip(tr("¡Vencido!"));
             if (venta_) {
-                nombre->setText(tr("%1 — ¡vencido!").arg(p.nombre));
+                // Delante, no al final: un nombre largo se recorta con «…» y se llevaba el aviso
+                nombre->setText(tr("¡Vencido! %1").arg(p.nombre));
+                detalle.prepend(tr("Venció el %1").arg(vence->text()));
                 nombre->setData(ROL_COLOR, tema::color(tema::Estado::Error));
             }
             break;
@@ -199,7 +200,8 @@ void DialogoOperacion::agregarProducto(qint64 id)
             vence->setForeground(tema::color(tema::Estado::Aviso));
             vence->setToolTip(tr("Vence pronto"));
             if (venta_) {
-                nombre->setText(tr("%1 — vence el %2").arg(p.nombre, f.toString(QStringLiteral("dd/MM"))));
+                nombre->setText(tr("(vence %1) %2").arg(f.toString(QStringLiteral("dd/MM")), p.nombre));
+                detalle.prepend(tr("Vence el %1").arg(vence->text()));
                 nombre->setData(ROL_COLOR, tema::color(tema::Estado::Aviso));
             }
             break;
@@ -207,6 +209,7 @@ void DialogoOperacion::agregarProducto(qint64 id)
         }
     }
     tabla->setItem(fila, ColVence, vence);
+    nombre->setToolTip(detalle.join(QLatin1Char('\n')));
 
     if (!venta_) {
         auto* costo = new QDoubleSpinBox;

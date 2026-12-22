@@ -1327,9 +1327,10 @@ private slots:
         DialogoOperacion venta(TipoOperacion::Venta, stock_->listar(), ids);
         auto* tabla = venta.findChild<QTableWidget*>("tablaLineas");
         QVERIFY(tabla->isColumnHidden(2));
-        QCOMPARE(tabla->item(0, 0)->text(), QString("Producto 000 — ¡vencido!"));
+        QCOMPARE(tabla->item(0, 0)->text(), QString("¡Vencido! Producto 000"));
         QCOMPARE(tabla->item(1, 0)->text(),
-                 QString("Producto 001 — vence el %1").arg(QDate::currentDate().addDays(2).toString("dd/MM")));
+                 QString("(vence %1) Producto 001").arg(QDate::currentDate().addDays(2).toString("dd/MM")));
+        QVERIFY(tabla->item(0, 0)->toolTip().startsWith("Venció el " + QDate::currentDate().addDays(-3).toString("dd/MM/yyyy")));
         QCOMPARE(tabla->item(2, 0)->text(), QString("Producto 002"));                // falta mucho: no se avisa
         QCOMPARE(tabla->item(3, 0)->text(), QString("Producto 003"));                // sin vencimiento
         QVERIFY(tabla->item(0, 0)->foreground().style() != Qt::NoBrush);             // y el color queda después de recalcular

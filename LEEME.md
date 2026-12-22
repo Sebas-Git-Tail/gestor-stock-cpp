@@ -21,7 +21,7 @@ Poné tu `Logo.svg` en `data/` antes de construir (el `.desktop` usa `Icon=Logo`
 ## Qué se agregó
 | Pedido | Cómo quedó |
 |---|---|
-| Producto con su stock, precio y vencimiento | Se ven en la tabla y en cada línea de la compra. En la venta no está la columna de vencimiento: si está vencido o por vencer, lo dice al lado del nombre (2.13.2) |
+| Producto con su stock, precio y vencimiento | Se ven en la tabla y en cada línea de la compra. En la venta no está la columna de vencimiento: si está vencido o por vencer, lo dice delante del nombre (2.13.2) |
 | Venta y compra al seleccionar productos | Botones **Venta…** y **Compra…** (o clic derecho). Se pueden elegir varios productos |
 | Venta: baja el stock y suma el importe | Cada producto lleva su presentación/precio y cantidad; muestra subtotales y el **Total**. Todo o nada: si falta stock de uno, no se toca ninguno |
 | Compra: sube el stock | Solo cantidades |
