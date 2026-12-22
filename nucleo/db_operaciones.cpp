@@ -38,6 +38,10 @@ ResultadoOperacion Stock::registrarOperacion(TipoOperacion tipo, const QList<Lin
         r.error = QStringLiteral("El descuento no puede ser de más del 100 %.");
         return r;
     }
+    if (extra.pendiente && extra.cliente.simplified().isEmpty()) {
+        r.error = QStringLiteral("Para dejar la venta pendiente de cobro hace falta el cliente.");
+        return r;
+    }
     try {
         Transaccion t(db_);                        // si algo falla, no se toca el stock de ningún producto
         double total = 0;
@@ -72,10 +76,12 @@ ResultadoOperacion Stock::registrarOperacion(TipoOperacion tipo, const QList<Lin
         }
         total = aCentavos(total - descuento + recargo);
 
-        QSqlQuery op = consulta(db_, "INSERT INTO operaciones (uuid, tipo, fecha, total, medio_pago, cliente, descuento, recargo) "
-                                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        // Pendiente de cobro: cómo pagó se anota recién al cobrarla
+        const QString medioPago = extra.pendiente ? QString() : extra.medioPago.simplified();
+        QSqlQuery op = consulta(db_, "INSERT INTO operaciones (uuid, tipo, fecha, total, medio_pago, cliente, descuento, recargo, pendiente) "
+                                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                 {uuidNuevo(), venta ? "venta" : "compra", QDateTime::currentDateTime().toString(Qt::ISODate), total,
-                                 texto(extra.medioPago.simplified()), texto(extra.cliente.simplified()), descuento, recargo});
+                                 texto(medioPago), texto(extra.cliente.simplified()), descuento, recargo, extra.pendiente ? 1 : 0});
         const qint64 idOperacion = op.lastInsertId().toLongLong();
         marcar("operaciones", idOperacion);
         QSet<QString> tocados;
@@ -110,7 +116,7 @@ QList<Operacion> Stock::operaciones(const FiltroOperaciones& f) const
 {
     QList<Operacion> lista;
     try {
-        QString sql = QStringLiteral("SELECT id, uuid, tipo, fecha, total, anulada, medio_pago, cliente, descuento, recargo "
+        QString sql = QStringLiteral("SELECT id, uuid, tipo, fecha, total, anulada, medio_pago, cliente, descuento, recargo, pendiente, cobrada "
                                      "FROM operaciones WHERE 1 = 1 ");
         QVariantList params;
         if (f.tipo) {
@@ -121,6 +127,7 @@ QList<Operacion> Stock::operaciones(const FiltroOperaciones& f) const
         if (f.desde.isValid()) { sql += QStringLiteral("AND substr(fecha, 1, 10) >= ? "); params << f.desde.toString(Qt::ISODate); }
         if (f.hasta.isValid()) { sql += QStringLiteral("AND substr(fecha, 1, 10) <= ? "); params << f.hasta.toString(Qt::ISODate); }
         if (!f.conAnuladas) sql += QStringLiteral("AND anulada = '' ");
+        if (f.soloSinCobrar) sql += QStringLiteral("AND pendiente = 1 AND cobrada = '' AND anulada = '' ");
         sql += QStringLiteral("ORDER BY fecha DESC, id DESC LIMIT ?");
         params << f.limite;
         QSqlQuery q = consulta(db_, sql, params);
@@ -136,6 +143,8 @@ QList<Operacion> Stock::operaciones(const FiltroOperaciones& f) const
             o.cliente = q.value(7).toString();
             o.descuento = q.value(8).toDouble();
             o.recargo = q.value(9).toDouble();
+            o.pendiente = q.value(10).toInt() != 0;
+            o.cobrada = q.value(11).toString();
             lista.append(o);
         }
         for (Operacion& o : lista) {
@@ -200,9 +209,74 @@ Resultado Stock::anularOperacion(qint64 id)
     }
 }
 
+// ====================================================================== ventas pendientes de cobro
+
+QList<Operacion> Stock::pendientesDeCobro() const
+{
+    FiltroOperaciones f;
+    f.soloSinCobrar = true;
+    f.limite = -1;                           // todas: es plata que falta cobrar
+    QList<Operacion> lista = operaciones(f);
+    std::reverse(lista.begin(), lista.end());
+    return lista;
+}
+
+int Stock::cantidadSinCobrar() const
+{
+    try {
+        return valor(db_, "SELECT COUNT(*) FROM operaciones WHERE pendiente = 1 AND cobrada = '' AND anulada = ''").toInt();
+    } catch (const std::exception&) {
+        return 0;
+    }
+}
+
+Resultado Stock::cobrarOperaciones(const QList<qint64>& ids, const QString& medioPago)
+{
+    if (ids.isEmpty()) return {false, QStringLiteral("No hay ventas para cobrar."), 0};
+    try {
+        Transaccion t(db_);                  // si una no se puede cobrar, no se cobra ninguna
+        const QString ahoraTexto = QDateTime::currentDateTime().toString(Qt::ISODate);
+        for (qint64 id : ids) {
+            QSqlQuery q = consulta(db_, "SELECT pendiente, cobrada, anulada FROM operaciones WHERE id = ?", {id});
+            if (!q.next()) return {false, QStringLiteral("Esa venta ya no existe."), id};
+            if (!q.value(2).toString().isEmpty()) return {false, QStringLiteral("Esa venta está anulada."), id};
+            if (q.value(0).toInt() == 0 || !q.value(1).toString().isEmpty())
+                return {false, QStringLiteral("Esa venta ya estaba cobrada."), id};
+            consulta(db_, "UPDATE operaciones SET cobrada = ?, medio_pago = ? WHERE id = ?", {ahoraTexto, texto(medioPago.simplified()), id});
+            marcar("operaciones", id);
+        }
+        t.confirmar();
+        return {true, QString(), ids.first()};
+    } catch (const std::exception& e) {
+        return {false, QString::fromUtf8(e.what()), 0};
+    }
+}
+
+QStringList Stock::clientes() const
+{
+    QStringList lista;
+    try {
+        QSet<QString> vistos;                // «Juana Pérez» y «juana perez» son la misma: queda la última escrita
+        QSqlQuery q = consulta(db_, "SELECT cliente FROM operaciones WHERE cliente != '' ORDER BY fecha DESC, id DESC");
+        while (q.next()) {
+            const QString nombre = q.value(0).toString(), clave = normalizarBusqueda(nombre);
+            if (vistos.contains(clave)) continue;
+            vistos.insert(clave);
+            lista << nombre;
+        }
+        std::sort(lista.begin(), lista.end(), [](const QString& a, const QString& b) { return normalizarBusqueda(a) < normalizarBusqueda(b); });
+    } catch (const std::exception&) {
+    }
+    return lista;
+}
+
 // ====================================================================== reportes y avisos
 
 namespace {
+// El día en que una operación cuenta: el suyo o, si fue una venta que se cobró después, el del cobro. Sin cobrar
+// queda vacío y no entra en ningún período.
+#define DIA_QUE_CUENTA "substr(CASE WHEN o.pendiente = 1 THEN o.cobrada ELSE o.fecha END, 1, 10)"
+
 // Costo promedio (ponderado por cantidad) de cada producto, según las compras con costo cargado
 QHash<QString, double> costosPromedio(const QSqlDatabase& db)
 {
@@ -251,8 +325,8 @@ Reporte Stock::reporte(const QDate& desde, const QDate& hasta) const
     try {
         // fecha es «2026-11-13T17:05:00»: los primeros 10 caracteres son el día
         QSqlQuery q = consulta(db_,
-            "SELECT tipo, COUNT(*), COALESCE(SUM(total), 0) FROM operaciones "
-            "WHERE substr(fecha, 1, 10) BETWEEN ? AND ? AND anulada = '' GROUP BY tipo", {d, h});
+            "SELECT o.tipo, COUNT(*), COALESCE(SUM(o.total), 0) FROM operaciones o "
+            "WHERE " DIA_QUE_CUENTA " BETWEEN ? AND ? AND o.anulada = '' GROUP BY o.tipo", {d, h});
         while (q.next()) {
             if (q.value(0).toString() == QLatin1String("venta")) {
                 r.cantidadVentas = q.value(1).toInt();
@@ -263,8 +337,8 @@ Reporte Stock::reporte(const QDate& desde, const QDate& hasta) const
         }
 
         QSqlQuery dias = consulta(db_,
-            "SELECT substr(fecha, 1, 10), SUM(total) FROM operaciones WHERE tipo = 'venta' AND anulada = '' "
-            "AND substr(fecha, 1, 10) BETWEEN ? AND ? GROUP BY 1 ORDER BY 1", {d, h});
+            "SELECT " DIA_QUE_CUENTA ", SUM(o.total) FROM operaciones o WHERE o.tipo = 'venta' AND o.anulada = '' "
+            "AND " DIA_QUE_CUENTA " BETWEEN ? AND ? GROUP BY 1 ORDER BY 1", {d, h});
         QMap<QString, double> meses;
         while (dias.next()) {
             const QString dia = dias.value(0).toString();
@@ -285,7 +359,7 @@ Reporte Stock::reporte(const QDate& desde, const QDate& hasta) const
             "SUM(i.cantidad * i.precio_unitario * CASE WHEN (o.descuento > 0 OR o.recargo > 0) AND o.total + o.descuento - o.recargo > 0 "
             "THEN o.total / (o.total + o.descuento - o.recargo) ELSE 1 END) FROM operacion_items i "
             "JOIN operaciones o ON o.id = i.operacion_id WHERE o.tipo = 'venta' AND o.anulada = '' "
-            "AND substr(o.fecha, 1, 10) BETWEEN ? AND ? GROUP BY i.producto_uuid", {d, h});
+            "AND " DIA_QUE_CUENTA " BETWEEN ? AND ? GROUP BY i.producto_uuid", {d, h});
         while (items.next()) {
             const QString uuid = items.value(0).toString();
             ProductoVendido pv{items.value(1).toString(), items.value(2).toInt(), aCentavos(items.value(3).toDouble())};

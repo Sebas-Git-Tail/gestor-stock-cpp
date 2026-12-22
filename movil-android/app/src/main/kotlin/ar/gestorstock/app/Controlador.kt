@@ -57,7 +57,12 @@ data class ItemHistorial(val texto: String, val subtotal: String)
 
 data class FilaHistorial(val id: Long, val venta: Boolean, val tipo: String, val fecha: String, val total: String,
                          val resumen: String, val datos: String, val items: List<ItemHistorial>, val anulada: Boolean,
-                         val estado: String)
+                         val estado: String, val faltaCobrar: Boolean = false)
+
+/** Una venta sin cobrar, y las de un mismo cliente juntas. */
+data class FilaPendiente(val id: Long, val fecha: String, val total: String, val resumen: String, val items: List<ItemHistorial>)
+
+data class ClientePendiente(val clave: String, val nombre: String, val debe: String, val ventas: List<FilaPendiente>)
 
 data class Vendido(val nombre: String, val cantidad: Int, val importe: String)
 
@@ -352,7 +357,8 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
      */
     fun registrarOperacion(venta: Boolean, lineas: List<LineaPantalla>, medioPago: String = "", cliente: String = "",
                            descuento: String = "", descuentoPorcentaje: Boolean = false,
-                           recargo: String = "", recargoPorcentaje: Boolean = false): RespuestaOperacion {
+                           recargo: String = "", recargoPorcentaje: Boolean = false,
+                           pendiente: Boolean = false): RespuestaOperacion {
         var extra = DatosVenta()
         if (venta) {
             val d = descuento.replace("%", "").trim()
@@ -365,6 +371,7 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
                 medioPago = medioPago.simplificado(), cliente = cliente.simplificado(),
                 descuento = valorDescuento, descuentoEnPorcentaje = descuentoPorcentaje || descuento.contains('%'),
                 recargo = valorRecargo, recargoEnPorcentaje = recargoPorcentaje || recargo.contains('%'),
+                pendiente = pendiente,
             )
         }
         val ls = mutableListOf<LineaOperacion>()
@@ -396,15 +403,7 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
         return s { operaciones(f) }.map { o ->
             val venta = o.tipo == TipoOperacion.Venta
             val resumen = o.items.joinToString(", ") { "${it.nombre} ×${it.cantidad}" }
-            val items = o.items.map { i ->
-                ItemHistorial(
-                    (if (i.presentacion.isEmpty()) i.nombre else i.nombre + " — " + i.presentacion) +
-                        (if (i.precioUnitario > 0) ": ${i.cantidad} × ${formatearPrecio(i.precioUnitario)}" else ": ×${i.cantidad}"),
-                    if (i.precioUnitario > 0) formatearPrecio(i.cantidad * i.precioUnitario) else "",
-                )
-            }.toMutableList()
-            if (o.descuento > 0) items += ItemHistorial("Descuento", "− " + formatearPrecio(o.descuento))
-            if (o.recargo > 0) items += ItemHistorial("Recargo", "+ " + formatearPrecio(o.recargo))
+            val items = renglones(o)
             val datos = mutableListOf<String>()
             if (o.cliente.isNotEmpty()) datos += "Cliente: ${o.cliente}"
             if (o.medioPago.isNotEmpty()) datos += o.medioPago
@@ -412,10 +411,48 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
                 id = o.id, venta = venta, tipo = if (venta) "Venta" else "Compra", fecha = fechaHoraCorta(o.fecha),
                 total = if (venta || o.total > 0) formatearPrecio(o.total) else "",
                 resumen = resumen, datos = datos.joinToString(" · "), items = items, anulada = o.estaAnulada,
-                estado = if (o.estaAnulada) "Anulada el ${fechaCorta(o.anulada)}" else "",
+                estado = when {
+                    o.estaAnulada -> "Anulada el ${fechaCorta(o.anulada)}"
+                    o.faltaCobrar -> "Pendiente de cobro"
+                    o.cobrada.isNotEmpty() -> "Cobrada el ${fechaCorta(o.cobrada)}"
+                    else -> ""
+                },
+                faltaCobrar = o.faltaCobrar,
             )
         }
     }
+
+    /** El detalle de una venta o compra: cada producto, el descuento y el recargo. */
+    private fun renglones(o: Operacion): List<ItemHistorial> {
+        val items = o.items.map { i ->
+            ItemHistorial(
+                (if (i.presentacion.isEmpty()) i.nombre else i.nombre + " — " + i.presentacion) +
+                    (if (i.precioUnitario > 0) ": ${i.cantidad} × ${formatearPrecio(i.precioUnitario)}" else ": ×${i.cantidad}"),
+                if (i.precioUnitario > 0) formatearPrecio(i.cantidad * i.precioUnitario) else "",
+            )
+        }.toMutableList()
+        if (o.descuento > 0) items += ItemHistorial("Descuento", "− " + formatearPrecio(o.descuento))
+        if (o.recargo > 0) items += ItemHistorial("Recargo", "+ " + formatearPrecio(o.recargo))
+        return items
+    }
+
+    // ================================================================ ventas pendientes de cobro
+
+    /** Por cliente (sin distinguir tildes ni mayúsculas), en orden alfabético. */
+    fun pendientes(): List<ClientePendiente> = s { pendientesDeCobro() }
+        .groupBy { normalizarBusqueda(it.cliente) }.toSortedMap()
+        .map { (clave, ventas) ->
+            ClientePendiente(clave, ventas.last().cliente, formatearPrecio(ventas.sumOf { it.total }), ventas.map { o ->
+                FilaPendiente(o.id, fechaHoraCorta(o.fecha), formatearPrecio(o.total),
+                    o.items.joinToString(", ") { "${it.nombre} ×${it.cantidad}" }, renglones(o))
+            })
+        }
+
+    fun totalPendiente(): String = formatearPrecio(s { pendientesDeCobro() }.sumOf { it.total })
+    fun clientes(): List<String> = s { clientes() }
+
+    /** Anota el pago de esas ventas (todas o ninguna). Devuelve el error ("" si salió bien). */
+    fun cobrar(ids: List<Long>, medioPago: String) = resultado(s { cobrarOperaciones(ids, medioPago) })
 
     /** Devuelve el stock y la deja anulada. */
     fun anularOperacion(id: Long) = resultado(s { anularOperacion(id) })

@@ -587,6 +587,61 @@ class StockTest {
         assertEquals(2, s.operaciones(FiltroOperaciones(limite = 2)).size)
     }
 
+    // 2.14.0: ventas pendientes de cobro
+    @Test fun ventaPendienteBajaElStockYSumaRecienAlCobrarla() {
+        val ruta = dir.root.resolve("pendiente.db").path
+        val ayer = hoy.minusDays(1)
+        var id = 0L
+        var avena = 0L
+        stockEn(ruta).let { s ->
+            avena = s.crear(producto("Avena", 10, listOf(pr("", 1000.0)))).id
+            val linea = listOf(LineaOperacion(avena, 2, "", 1000.0))
+            assertFalse(s.registrarOperacion(TipoOperacion.Venta, linea, DatosVenta(pendiente = true)).ok)       // falta el cliente
+            val v = s.registrarOperacion(TipoOperacion.Venta, linea, DatosVenta("Efectivo", " Juana  Pérez ", pendiente = true))
+            assertTrue(v.error, v.ok)
+            id = v.id
+            assertEquals(8, s.obtener(avena)!!.cantidad)
+            val rep = s.reporte(hoy, hoy)
+            assertEquals(0.0, rep.ventas, 0.0)
+            assertEquals(0, rep.cantidadVentas)
+            assertEquals(0, rep.unidadesVendidas)
+            assertEquals("", s.pendientesDeCobro().single().medioPago)
+            s.cerrar()
+        }
+        sqlCrudo(ruta, "UPDATE operaciones SET fecha = '${ayer}T10:00:00'")          // se la llevó ayer y la paga hoy
+        val s = stockEn(ruta)
+        assertTrue(s.cobrarOperaciones(listOf(id), "Transferencia").ok)
+        assertEquals(8, s.obtener(avena)!!.cantidad)
+        assertEquals(0.0, s.reporte(ayer, ayer).ventas, 0.0)
+        val rep = s.reporte(hoy, hoy)
+        assertEquals(2000.0, rep.ventas, 0.0)
+        assertEquals(hoy, rep.ventasPorDia.single().first)
+        assertEquals(2, rep.masVendidos.single().cantidad)
+        assertTrue(s.pendientesDeCobro().isEmpty())
+        assertEquals("Esa venta ya estaba cobrada.", s.cobrarOperaciones(listOf(id), "Efectivo").error)
+        assertEquals("Transferencia", s.operaciones().single().medioPago)
+        s.cerrar()
+    }
+
+    @Test fun cobrarVariasEsTodoONadaYAnularDevuelveElStock() {
+        val s = stockEnMemoria()
+        val avena = s.crear(producto("Avena", 10, listOf(pr("", 100.0)))).id
+        fun vender(n: Int, d: DatosVenta) = s.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(avena, n, "", 100.0)), d).id
+        val a = vender(1, DatosVenta(cliente = "Juana", pendiente = true))
+        val b = vender(3, DatosVenta(cliente = "Beto", pendiente = true))
+        val comun = vender(1, DatosVenta("Efectivo", "JUANA"))
+        assertEquals(listOf("Beto", "JUANA"), s.clientes())
+        assertEquals(listOf(a, b), s.pendientesDeCobro().map { it.id })
+        assertFalse(s.cobrarOperaciones(listOf(a, comun), "Efectivo").ok)
+        assertFalse(s.cobrarOperaciones(emptyList(), "Efectivo").ok)
+        assertEquals(2, s.pendientesDeCobro().size)
+        assertTrue(s.anularOperacion(b).ok)
+        assertEquals(8, s.obtener(avena)!!.cantidad)
+        assertEquals("Esa venta está anulada.", s.cobrarOperaciones(listOf(b), "Efectivo").error)
+        assertTrue(s.cobrarOperaciones(listOf(a), "Efectivo").ok)
+        assertEquals(200.0, s.reporte(hoy, hoy).ventas, 0.0)
+    }
+
     @Test fun ventaConMedioDePagoClienteYDescuento() {
         val s = stockEnMemoria()
         val avena = s.crear(producto("Avena", 10, listOf(pr("", 1000.0)))).id

@@ -5,6 +5,7 @@ import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +35,7 @@ import ar.gestorstock.app.LineaPantalla
 import ar.gestorstock.app.nucleo.MEDIOS_DE_PAGO
 import ar.gestorstock.app.nucleo.Precio
 import ar.gestorstock.app.nucleo.Producto
+import ar.gestorstock.app.nucleo.normalizarBusqueda
 import ar.gestorstock.app.nucleo.numeroG15
 import ar.gestorstock.app.nucleo.redondearComoC
 import com.sebastian.comun.ui.colores
@@ -51,6 +53,7 @@ class EstadoOperacion(val venta: Boolean) {
     // Solo en la venta, opcionales: descuento (se resta) y recargo (se suma), en pesos o en % del subtotal
     var medioPago by mutableStateOf("")
     var cliente by mutableStateOf("")
+    var pendiente by mutableStateOf(false)           // se lleva los productos y paga después (hace falta el cliente)
     var descuento by mutableStateOf("")
     var descuentoPorcentaje by mutableStateOf(false)
     var recargo by mutableStateOf("")
@@ -79,6 +82,8 @@ fun PantallaOperacion(c: Controlador, e: EstadoOperacion, alVolver: () -> Unit, 
     val venta = e.venta
     val actividad = LocalContext.current as Activity
     var codigoNuevo by remember { mutableStateOf("") }
+    val clientes = remember { if (venta) c.clientes() else emptyList() }
+    val faltaCliente = venta && e.pendiente && e.cliente.isBlank()
 
     val subtotal = centavos(e.lineas.sumOf { it.cantidad * numeroDeTexto(it.precio) })
     fun enPesos(t: String, porcentaje: Boolean) = centavos(if (porcentaje) subtotal * numeroDeTexto(t) / 100 else numeroDeTexto(t))
@@ -121,9 +126,10 @@ fun PantallaOperacion(c: Controlador, e: EstadoOperacion, alVolver: () -> Unit, 
 
     fun confirmar() {
         val r = c.registrarOperacion(venta, e.lineas.map { LineaPantalla(it.id, it.cantidad, it.presentacion, it.precio) },
-            e.medioPago, e.cliente, e.descuento, e.descuentoPorcentaje, e.recargo, e.recargoPorcentaje)
+            e.medioPago, e.cliente, e.descuento, e.descuentoPorcentaje, e.recargo, e.recargoPorcentaje, e.pendiente)
         if (r.ok) {
-            c.avisar(if (venta) "Venta registrada: ${r.total}" else "Compra registrada: el stock ya está actualizado")
+            c.avisar(if (e.pendiente) "Pendiente de cobro: ${e.cliente.trim()} debe ${r.total}"
+                else if (venta) "Venta registrada: ${r.total}" else "Compra registrada: el stock ya está actualizado")
             alVolver()
         } else e.error = r.error
     }
@@ -163,8 +169,22 @@ fun PantallaOperacion(c: Controlador, e: EstadoOperacion, alVolver: () -> Unit, 
             // Venta: medio de pago, cliente, descuento y recargo (todo opcional)
             if (venta) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MedioDePago(e.medioPago, { e.medioPago = it }, Modifier.weight(1f))
-                    CampoTexto(e.cliente, { e.cliente = it }, Modifier.weight(1f), ayuda = "Cliente (opcional)")
+                    if (!e.pendiente) MedioDePago(e.medioPago, { e.medioPago = it }, Modifier.weight(1f))
+                    CampoTexto(e.cliente, { e.cliente = it }, Modifier.weight(1f),
+                        ayuda = if (e.pendiente) "¿Quién se lo lleva?" else "Cliente (opcional)")
+                }
+                // Los clientes ya usados que coinciden con lo escrito: así no queda la misma persona escrita de dos formas
+                if (e.cliente.isNotBlank()) {
+                    val escrito = normalizarBusqueda(e.cliente.trim())
+                    val parecidos = clientes.filter { escrito in normalizarBusqueda(it) && it != e.cliente }.take(3)
+                    if (parecidos.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        for (n in parecidos)
+                            TextButton({ e.cliente = n }, colors = ButtonDefaults.textButtonColors(contentColor = colores.azul)) { Text(n, maxLines = 1) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable { e.pendiente = !e.pendiente }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(e.pendiente, { e.pendiente = it }, colors = CheckboxDefaults.colors(checkedColor = colores.acento))
+                    Text("Queda pendiente de cobro", color = colores.tinta)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Ajuste("Descuento", e.descuento, e.descuentoPorcentaje, Modifier.weight(1f),
@@ -190,9 +210,14 @@ fun PantallaOperacion(c: Controlador, e: EstadoOperacion, alVolver: () -> Unit, 
                     else -> "Total: " + c.precioTexto(total)
                 }, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = if (problemaAjustes.isNotEmpty()) ROJO_ERROR else colores.tinta)
             if (!venta) Text("El costo es opcional: con él, Reportes calcula la ganancia.", fontSize = 12.sp, color = colores.tintaApagada)
-            Button(::confirmar, Modifier.fillMaxWidth().height(48.dp), enabled = e.lineas.isNotEmpty() && problemaAjustes.isEmpty(),
+            Button(::confirmar, Modifier.fillMaxWidth().height(48.dp), enabled = e.lineas.isNotEmpty() && problemaAjustes.isEmpty() && !faltaCliente,
                 colors = ButtonDefaults.buttonColors(containerColor = colores.acento, contentColor = Color.White)) {
-                Text(if (venta) "Confirmar venta" else "Confirmar compra")
+                Text(when {
+                    faltaCliente -> "Falta el cliente"
+                    venta && e.pendiente -> "Confirmar y cobrar después"
+                    venta -> "Confirmar venta"
+                    else -> "Confirmar compra"
+                })
             }
         }
     }
@@ -242,7 +267,7 @@ private fun TarjetaLinea(c: Controlador, e: EstadoOperacion, i: Int, l: LineaArm
 
 /** Medio de pago: se elige de la lista o se escribe otro. */
 @Composable
-private fun MedioDePago(valor: String, alCambiar: (String) -> Unit, modifier: Modifier) {
+internal fun MedioDePago(valor: String, alCambiar: (String) -> Unit, modifier: Modifier) {
     var abierto by remember { mutableStateOf(false) }
     Box(modifier) {
         OutlinedTextField(valor, alCambiar, Modifier.fillMaxWidth(), singleLine = true,

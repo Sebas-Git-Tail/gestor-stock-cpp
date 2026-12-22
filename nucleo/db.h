@@ -88,6 +88,12 @@ public:
     // Anular (también sirve para una devolución): devuelve el stock con movimientos inversos y la deja marcada como
     // anulada; no se borra. Los reportes ya no la cuentan. Todo o nada.
     Resultado anularOperacion(qint64 id);
+    // Ventas pendientes de cobro (2.14.0), de la más vieja a la más nueva. Cobrar es todo o nada: anota cuándo y
+    // cómo pagó, y desde ahí suman en los reportes (el stock ya había bajado al llevárselas).
+    QList<Operacion> pendientesDeCobro() const;
+    int cantidadSinCobrar() const;
+    Resultado cobrarOperaciones(const QList<qint64>& ids, const QString& medioPago);
+    QStringList clientes() const;                                            // los ya usados, para no escribirlos distinto
 
     // ---- reportes y avisos
     Reporte reporte(const QDate& desde, const QDate& hasta) const;     // ventas, compras y ganancia del período

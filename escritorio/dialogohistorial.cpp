@@ -96,12 +96,13 @@ void DialogoHistorial::cargar()
 
     const qint64 elegido = idElegido();
     ui->arbol->clear();
-    int ventas = 0, compras = 0, anuladas = 0;
-    double totalVentas = 0;
+    int ventas = 0, compras = 0, anuladas = 0, sinCobrar = 0;
+    double totalVentas = 0, totalSinCobrar = 0;
     const QColor apagado = tema::colores().texto3;
     for (const Operacion& o : operaciones_) {
         const bool venta = o.tipo == TipoOperacion::Venta;
         if (o.estaAnulada()) ++anuladas;
+        else if (o.faltaCobrar()) { ++sinCobrar; totalSinCobrar += o.total; }
         else if (venta) { ++ventas; totalVentas += o.total; }
         else ++compras;
 
@@ -116,6 +117,9 @@ void DialogoHistorial::cargar()
         // El medio de pago en su propia columna, para verlo de un vistazo; en una venta sin él, que se note
         if (!o.medioPago.isEmpty()) {
             fila->setText(ColPago, o.medioPago);
+        } else if (o.pendiente && o.cobrada.isEmpty()) {
+            fila->setText(ColPago, QStringLiteral("—"));                    // todavía no pagó: el estado lo dice
+            fila->setForeground(ColPago, apagado);
         } else if (venta) {
             fila->setText(ColPago, tr("Sin indicar"));
             fila->setForeground(ColPago, apagado);
@@ -125,6 +129,12 @@ void DialogoHistorial::cargar()
         fila->setText(ColTotal, venta || o.total > 0 ? formatearPrecio(o.total) : QString());
         fila->setTextAlignment(ColTotal, Qt::AlignRight | Qt::AlignVCenter);
         fila->setData(ColFecha, ROL_ID, o.id);
+        if (o.faltaCobrar()) {
+            fila->setText(ColEstado, tr("Pendiente de cobro"));
+            fila->setForeground(ColEstado, tema::color(tema::Estado::Aviso));
+        } else if (!o.cobrada.isEmpty() && !o.estaAnulada()) {
+            fila->setText(ColEstado, tr("Cobrada el %1").arg(fechaTexto(o.cobrada, QStringLiteral("dd/MM/yyyy"))));
+        }
         if (o.estaAnulada()) {
             fila->setText(ColEstado, tr("Anulada el %1").arg(fechaTexto(o.anulada, QStringLiteral("dd/MM/yyyy"))));
             for (int c = 0; c < ui->arbol->columnCount(); ++c) {
@@ -157,6 +167,7 @@ void DialogoHistorial::cargar()
     resumen << (ventas == 1 ? tr("1 venta por %1").arg(formatearPrecio(totalVentas))
                             : tr("%1 ventas por %2").arg(ventas).arg(formatearPrecio(totalVentas)));
     resumen << (compras == 1 ? tr("1 compra") : tr("%1 compras").arg(compras));
+    if (sinCobrar) resumen << tr("%1 sin cobrar por %2 (no se cuenta hasta cobrarla)").arg(sinCobrar).arg(formatearPrecio(totalSinCobrar));
     if (anuladas) resumen << (anuladas == 1 ? tr("1 anulada (no se cuenta)") : tr("%1 anuladas (no se cuentan)").arg(anuladas));
     ui->labelResumen->setText(operaciones_.isEmpty() ? tr("No hay ventas ni compras en estas fechas.")
                                                      : resumen.join(QStringLiteral(" · ")) + QStringLiteral(". ")

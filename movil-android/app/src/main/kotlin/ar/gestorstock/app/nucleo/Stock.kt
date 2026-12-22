@@ -313,10 +313,20 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
     private fun asegurarColumnasOperaciones() {
         val cols = columnasDeTabla("operaciones")
         val nuevas = listOf("anulada" to "TEXT NOT NULL DEFAULT ''", "medio_pago" to "TEXT NOT NULL DEFAULT ''",
-            "cliente" to "TEXT NOT NULL DEFAULT ''", "descuento" to "REAL NOT NULL DEFAULT 0", "recargo" to "REAL NOT NULL DEFAULT 0")
+            "cliente" to "TEXT NOT NULL DEFAULT ''", "descuento" to "REAL NOT NULL DEFAULT 0", "recargo" to "REAL NOT NULL DEFAULT 0",
+            // 2.14.0: se cobra después, y cuándo se cobró
+            "pendiente" to "INTEGER NOT NULL DEFAULT 0", "cobrada" to "TEXT NOT NULL DEFAULT ''")
         if (nuevas.all { it.first in cols }) return
         db.transaccion {
             for ((nombre, definicion) in nuevas) if (nombre !in cols) db.ejecutar("ALTER TABLE operaciones ADD COLUMN $nombre $definicion")
+            // Si la PC se actualizó antes, acá pudieron llegar ventas pendientes que se guardaron como comunes. Se
+            // vuelven a mandar las que podrían serlo (con cliente y desde que existe la 2.14.0): la PC ve que les falta
+            // «pend» y las devuelve completas (ver aplicarOperacion). Las que eran comunes quedan igual en los dos
+            if ("pendiente" !in cols) {
+                val ids = mutableListOf<Long>()
+                db.consultar("SELECT id FROM operaciones WHERE tipo = 'venta' AND cliente != '' AND fecha >= '2026-12-22' ORDER BY id") { ids += it.entero(0) }
+                for (id in ids) db.ejecutar("UPDATE operaciones SET cambio = ? WHERE id = ?", siguienteCambio(), id)
+            }
         }
     }
 
@@ -732,6 +742,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         if (extra.descuento < 0 || extra.recargo < 0)
             return ResultadoOperacion(false, if (extra.descuento < 0) "El descuento no puede ser negativo." else "El recargo no puede ser negativo.")
         if (extra.descuentoEnPorcentaje && extra.descuento > 100) return ResultadoOperacion(false, "El descuento no puede ser de más del 100 %.")
+        if (extra.pendiente && extra.cliente.simplificado().isEmpty())
+            return ResultadoOperacion(false, "Para dejar la venta pendiente de cobro hace falta el cliente.")
         return try {
             db.transaccion {
                 var total = 0.0
@@ -757,9 +769,10 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                     throw Rechazo("El descuento (${formatearPrecio(descuento)}) no puede ser mayor que el total (${formatearPrecio(aCentavos(total + recargo))}).")
                 total = aCentavos(total - descuento + recargo)
 
-                val idOperacion = db.insertar("INSERT INTO operaciones (uuid, tipo, fecha, total, medio_pago, cliente, descuento, recargo) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", uuidNuevo(), if (venta) "venta" else "compra", fechaAhora(), total,
-                    extra.medioPago.simplificado(), extra.cliente.simplificado(), descuento, recargo)
+                val idOperacion = db.insertar("INSERT INTO operaciones (uuid, tipo, fecha, total, medio_pago, cliente, descuento, recargo, pendiente) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", uuidNuevo(), if (venta) "venta" else "compra", fechaAhora(), total,
+                    if (extra.pendiente) "" else extra.medioPago.simplificado(),     // cómo pagó se anota al cobrarla
+                    extra.cliente.simplificado(), descuento, recargo, if (extra.pendiente) 1 else 0)
                 marcar("operaciones", idOperacion)
                 val tocados = LinkedHashSet<String>()
                 for (a in anotadas) {
@@ -782,21 +795,25 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
     fun operaciones(f: FiltroOperaciones): List<Operacion> {
         val lista = mutableListOf<Operacion>()
         try {
-            val sql = StringBuilder("SELECT id, uuid, tipo, fecha, total, anulada, medio_pago, cliente, descuento, recargo FROM operaciones WHERE 1 = 1 ")
+            val sql = StringBuilder("SELECT id, uuid, tipo, fecha, total, anulada, medio_pago, cliente, descuento, recargo, pendiente, cobrada " +
+                "FROM operaciones WHERE 1 = 1 ")
             val params = mutableListOf<Any?>()
             f.tipo?.let { sql.append("AND tipo = ? "); params += if (it == TipoOperacion.Venta) "venta" else "compra" }
             // fecha es «2026-11-13T17:05:00»: los primeros 10 caracteres son el día
             f.desde?.let { sql.append("AND substr(fecha, 1, 10) >= ? "); params += it.toString() }
             f.hasta?.let { sql.append("AND substr(fecha, 1, 10) <= ? "); params += it.toString() }
             if (!f.conAnuladas) sql.append("AND anulada = '' ")
+            if (f.soloSinCobrar) sql.append("AND pendiente = 1 AND cobrada = '' AND anulada = '' ")
             sql.append("ORDER BY fecha DESC, id DESC LIMIT ?")
             params += f.limite
             class Cabecera(val id: Long, val uuid: String, val tipo: TipoOperacion, val fecha: String, val total: Double, val anulada: String,
-                           val medioPago: String, val cliente: String, val descuento: Double, val recargo: Double)
+                           val medioPago: String, val cliente: String, val descuento: Double, val recargo: Double,
+                           val pendiente: Boolean, val cobrada: String)
             val cabeceras = mutableListOf<Cabecera>()
             db.consultar(sql.toString(), *params.toTypedArray()) { q ->
                 cabeceras += Cabecera(q.entero(0), q.texto(1), if (q.texto(2) == "venta") TipoOperacion.Venta else TipoOperacion.Compra,
-                    q.texto(3), q.real(4), q.texto(5), q.texto(6), q.texto(7), q.real(8), q.real(9))
+                    q.texto(3), q.real(4), q.texto(5), q.texto(6), q.texto(7), q.real(8), q.real(9),
+                    q.entero(10) != 0L, q.texto(11))
             }
             for (c in cabeceras) {
                 val items = mutableListOf<ItemOperacion>()
@@ -804,7 +821,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                     "WHERE operacion_id = ? ORDER BY id", c.id) { i ->
                     items += ItemOperacion(i.entero(0), i.texto(1), i.texto(2), i.entero(3).toInt(), i.real(4), i.texto(5))
                 }
-                lista += Operacion(c.id, c.uuid, c.tipo, c.fecha, c.total, c.anulada, c.medioPago, c.cliente, c.descuento, c.recargo, items)
+                lista += Operacion(c.id, c.uuid, c.tipo, c.fecha, c.total, c.anulada, c.medioPago, c.cliente, c.descuento, c.recargo, items,
+                    c.pendiente, c.cobrada)
             }
         } catch (_: Exception) {
         }
@@ -850,7 +868,47 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         Resultado(true, id = id)
     }
 
+    // ====================================================================== ventas pendientes de cobro
+
+    /** Todas, de la más vieja a la más nueva. */
+    fun pendientesDeCobro(): List<Operacion> = operaciones(FiltroOperaciones(soloSinCobrar = true, limite = -1)).reversed()
+
+    /** Todo o nada: anota cuándo y cómo pagó; desde ahí suman en los reportes (el stock ya había bajado). */
+    fun cobrarOperaciones(ids: List<Long>, medioPago: String): Resultado {
+        if (ids.isEmpty()) return Resultado(false, "No hay ventas para cobrar.")
+        return intentar(ids.first()) {
+            db.transaccion {
+                val ahoraTexto = fechaAhora()
+                for (id in ids) {
+                    var fila: Triple<Boolean, String, String>? = null
+                    db.consultar("SELECT pendiente, cobrada, anulada FROM operaciones WHERE id = ?", id) { f ->
+                        if (fila == null) fila = Triple(f.entero(0) != 0L, f.texto(1), f.texto(2))
+                    }
+                    val (pendiente, cobrada, anulada) = fila ?: throw Rechazo("Esa venta ya no existe.")
+                    if (anulada.isNotEmpty()) throw Rechazo("Esa venta está anulada.")
+                    if (!pendiente || cobrada.isNotEmpty()) throw Rechazo("Esa venta ya estaba cobrada.")
+                    db.ejecutar("UPDATE operaciones SET cobrada = ?, medio_pago = ? WHERE id = ?", ahoraTexto, medioPago.simplificado(), id)
+                    marcar("operaciones", id)
+                }
+            }
+            Resultado(true, id = ids.first())
+        }
+    }
+
+    /** Los clientes ya usados, para no escribirlos distinto («Juana Pérez» y «juana perez» son la misma: queda la última). */
+    fun clientes(): List<String> = try {
+        val lista = LinkedHashMap<String, String>()
+        db.consultar("SELECT cliente FROM operaciones WHERE cliente != '' ORDER BY fecha DESC, id DESC") { f ->
+            lista.putIfAbsent(normalizarBusqueda(f.texto(0)), f.texto(0))
+        }
+        lista.entries.sortedBy { it.key }.map { it.value }
+    } catch (_: Exception) { emptyList() }
+
     // ====================================================================== reportes y avisos
+
+    // El día en que una operación cuenta: el suyo o, si fue una venta que se cobró después, el del cobro. Sin cobrar
+    // queda vacío y no entra en ningún período
+    private val diaQueCuenta = "substr(CASE WHEN o.pendiente = 1 THEN o.cobrada ELSE o.fecha END, 1, 10)"
 
     // Costo promedio (ponderado por cantidad) de cada producto, según las compras con costo cargado
     private fun costosPromedio(): Map<String, Double> {
@@ -886,14 +944,14 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         val d = desde.toString()
         val h = hasta.toString()
         try {
-            db.consultar("SELECT tipo, COUNT(*), COALESCE(SUM(total), 0) FROM operaciones " +
-                "WHERE substr(fecha, 1, 10) BETWEEN ? AND ? AND anulada = '' GROUP BY tipo", d, h) { q ->
+            db.consultar("SELECT o.tipo, COUNT(*), COALESCE(SUM(o.total), 0) FROM operaciones o " +
+                "WHERE $diaQueCuenta BETWEEN ? AND ? AND o.anulada = '' GROUP BY o.tipo", d, h) { q ->
                 if (q.texto(0) == "venta") { r.cantidadVentas = q.entero(1).toInt(); r.ventas = aCentavos(q.real(2)) }
                 else r.compras = aCentavos(q.real(2))
             }
             val meses = TreeMap<String, Double>()
-            db.consultar("SELECT substr(fecha, 1, 10), SUM(total) FROM operaciones WHERE tipo = 'venta' AND anulada = '' " +
-                "AND substr(fecha, 1, 10) BETWEEN ? AND ? GROUP BY 1 ORDER BY 1", d, h) { q ->
+            db.consultar("SELECT $diaQueCuenta, SUM(o.total) FROM operaciones o WHERE o.tipo = 'venta' AND o.anulada = '' " +
+                "AND $diaQueCuenta BETWEEN ? AND ? GROUP BY 1 ORDER BY 1", d, h) { q ->
                 val dia = q.texto(0)
                 val importe = aCentavos(q.real(1))
                 fechaIso(dia)?.let { r.ventasPorDia += it to importe }
@@ -908,7 +966,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                 "SUM(i.cantidad * i.precio_unitario * CASE WHEN (o.descuento > 0 OR o.recargo > 0) AND o.total + o.descuento - o.recargo > 0 " +
                 "THEN o.total / (o.total + o.descuento - o.recargo) ELSE 1 END) FROM operacion_items i " +
                 "JOIN operaciones o ON o.id = i.operacion_id WHERE o.tipo = 'venta' AND o.anulada = '' " +
-                "AND substr(o.fecha, 1, 10) BETWEEN ? AND ? GROUP BY i.producto_uuid", d, h) { q ->
+                "AND $diaQueCuenta BETWEEN ? AND ? GROUP BY i.producto_uuid", d, h) { q ->
                 vendidos += q.texto(0) to ProductoVendido(q.texto(1), q.entero(2).toInt(), aCentavos(q.real(3)))
             }
             val mas = mutableListOf<ProductoVendido>()
@@ -1054,8 +1112,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
 
     private fun jsonOperacion(id: Long): JSONObject {
         var o: JSONObject? = null
-        db.consultar("SELECT uuid, modificado, autor, tipo, fecha, total, anulada, medio_pago, cliente, descuento, recargo " +
-            "FROM operaciones WHERE id = ?", id) { q ->
+        db.consultar("SELECT uuid, modificado, autor, tipo, fecha, total, anulada, medio_pago, cliente, descuento, recargo, " +
+            "pendiente, cobrada FROM operaciones WHERE id = ?", id) { q ->
             val j = JSONObject().put("t", "op").put("u", q.texto(0)).put("mod", q.entero(1)).put("aut", q.texto(2))
                 .put("tp", q.texto(3)).put("f", q.texto(4)).put("tot", q.real(5))
             if (q.texto(6).isNotEmpty()) j.put("anul", q.texto(6))
@@ -1063,6 +1121,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             if (q.texto(8).isNotEmpty()) j.put("cli", q.texto(8))
             if (q.real(9) > 0) j.put("desc", q.real(9))
             if (q.real(10) > 0) j.put("rec", q.real(10))
+            if (q.entero(11) != 0L) j.put("pend", 1)                  // 2.14.0
+            if (q.texto(12).isNotEmpty()) j.put("cob", q.texto(12))
             o = j
         }
         val j = o ?: return JSONObject()
@@ -1249,27 +1309,49 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
 
     private fun aplicarOperacion(o: JSONObject, uuid: String, mod: Long, aut: String, r: ResultadoAplicar, tocados: MutableSet<String>) {
         val anulada = o.txt("anul")
-        var existente: Triple<Long, String, Double>? = null
-        db.consultar("SELECT id, anulada, recargo FROM operaciones WHERE uuid = ?", uuid) {
-            if (existente == null) existente = Triple(it.entero(0), it.texto(1), it.real(2))
+        val pendiente = o.ent("pend") != 0L
+        val cobrada = o.txt("cob")
+        val medioPago = o.txt("mp")
+        class Existente(val id: Long, val anulada: String, val recargo: Double, val pendiente: Boolean, val cobrada: String, val medioPago: String)
+        var existente: Existente? = null
+        db.consultar("SELECT id, anulada, recargo, pendiente, cobrada, medio_pago FROM operaciones WHERE uuid = ?", uuid) {
+            if (existente == null) existente = Existente(it.entero(0), it.texto(1), it.real(2), it.entero(3) != 0L, it.texto(4), it.texto(5))
         }
         val e = existente
         if (e != null) {
             // Si llegó cuando este equipo tenía la 2.10 (sin la columna), el recargo quedó en 0: se completa sin marcar
             val recargo = o.real("rec")
-            if (recargo > 0 && e.third <= 0) db.ejecutar("UPDATE operaciones SET recargo = ? WHERE id = ?", recargo, e.first)
-            // Las ventas y compras no cambian nunca, salvo para quedar anuladas (el stock vuelve con los ajustes, aparte)
-            if (anulada.isNotEmpty() && e.second.isEmpty()) {
+            if (recargo > 0 && e.recargo <= 0) db.ejecutar("UPDATE operaciones SET recargo = ? WHERE id = ?", recargo, e.id)
+            // Lo mismo si era pendiente de cobro y llegó cuando este equipo tenía la 2.13
+            if (pendiente && !e.pendiente) db.ejecutar("UPDATE operaciones SET pendiente = 1 WHERE id = ?", e.id)
+            // Las ventas y compras no cambian nunca, salvo para quedar anuladas (el stock vuelve con los ajustes,
+            // aparte) o cobradas (2.14.0)
+            if (anulada.isNotEmpty() && e.anulada.isEmpty()) {
                 db.ejecutar("UPDATE operaciones SET anulada = ?, modificado = ?, autor = ?, cambio = ? WHERE id = ?",
-                    anulada, mod, aut, siguienteCambio(), e.first)
+                    anulada, mod, aut, siguienteCambio(), e.id)
                 r.aplicadas++
+            }
+            // Cobrada en los dos lados antes de sincronizar: vale el primer cobro (a igual hora, el orden del medio de
+            // pago), así los dos quedan con lo mismo
+            val ganaSuCobro = cobrada.isNotEmpty() &&
+                (e.cobrada.isEmpty() || cobrada < e.cobrada || (cobrada == e.cobrada && medioPago < e.medioPago))
+            if (ganaSuCobro) {
+                db.ejecutar("UPDATE operaciones SET cobrada = ?, medio_pago = ?, modificado = ?, autor = ?, cambio = ? WHERE id = ?",
+                    cobrada, medioPago, mod, aut, siguienteCambio(), e.id)
+                r.aplicadas++
+            }
+            // Si acá se sabe algo que el otro todavía no (se anuló o se cobró de este lado), hay que devolvérselo
+            if ((anulada.isEmpty() && e.anulada.isNotEmpty()) || (!pendiente && e.pendiente) ||
+                (!ganaSuCobro && e.cobrada.isNotEmpty() && (cobrada != e.cobrada || medioPago != e.medioPago))) {
+                r.ganadorasLocales += uuid
+                return
             }
         } else {
             val tipo = if (o.txt("tp") == "compra") "compra" else "venta"
             val idOperacion = db.insertar("INSERT INTO operaciones (uuid, tipo, fecha, total, anulada, medio_pago, cliente, descuento, " +
-                "recargo, modificado, autor, cambio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                uuid, tipo, o.txt("f"), o.real("tot"), anulada, o.txt("mp"), o.txt("cli"), maxOf(0.0, o.real("desc")),
-                maxOf(0.0, o.real("rec")), mod, aut, siguienteCambio())
+                "recargo, pendiente, cobrada, modificado, autor, cambio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                uuid, tipo, o.txt("f"), o.real("tot"), anulada, medioPago, o.txt("cli"), maxOf(0.0, o.real("desc")),
+                maxOf(0.0, o.real("rec")), if (pendiente) 1 else 0, cobrada, mod, aut, siguienteCambio())
             val items = o.arreglo("it")
             for (i in 0 until items.length()) {
                 val io = items.opt(i) as? JSONObject ?: JSONObject()

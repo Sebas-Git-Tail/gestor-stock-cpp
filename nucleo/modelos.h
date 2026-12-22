@@ -142,6 +142,7 @@ struct DatosVenta {
     bool descuentoEnPorcentaje = false;   // false: en pesos; true: % del subtotal
     double recargo = 0;        // se suma al total
     bool recargoEnPorcentaje = false;
+    bool pendiente = false;    // 2.14.0: se lleva los productos y paga después (hace falta el cliente)
 };
 
 // Un descuento o recargo en pesos (redondeado a centavos). En porcentaje se calcula sobre el subtotal: si hay
@@ -167,9 +168,14 @@ struct Operacion {
     QString anulada;           // cuándo se anuló ("" = vigente). Anulada: el stock se devolvió y los reportes no la cuentan
     QString medioPago, cliente;
     double descuento = 0, recargo = 0;   // en pesos
+    // 2.14.0: venta que se cobra después. «pendiente» no cambia más; al cobrarla se anota cuándo en «cobrada».
+    // Hasta entonces bajó el stock pero no suma en los reportes, y después suma el día del cobro.
+    bool pendiente = false;
+    QString cobrada;
     QList<ItemOperacion> items;
 
     bool estaAnulada() const { return !anulada.isEmpty(); }
+    bool faltaCobrar() const { return pendiente && cobrada.isEmpty() && !estaAnulada(); }
 };
 
 // Qué ventas y compras mostrar en el historial (ver Stock::operaciones)
@@ -178,6 +184,7 @@ struct FiltroOperaciones {
     QDate desde, hasta;                  // inválidas = sin límite
     bool conAnuladas = true;
     int limite = 500;
+    bool soloSinCobrar = false;          // las ventas pendientes de cobro
 };
 
 // Lo más vendido de un período

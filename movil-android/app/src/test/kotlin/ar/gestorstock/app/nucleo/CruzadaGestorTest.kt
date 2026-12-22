@@ -117,7 +117,8 @@ class CruzadaGestorTest {
         for (o in s.operaciones(1000)) {
             val items = o.items.joinToString(",") { "${it.nombre}x${it.cantidad}@${f2(it.precioUnitario)}" }
             l += "op|${if (o.tipo == TipoOperacion.Venta) "venta" else "compra"}|${f2(o.total)}|${if (o.estaAnulada) 1 else 0}|" +
-                "${o.medioPago}|${o.cliente}|${f2(o.descuento)}|${f2(o.recargo)}|${o.fecha.take(10)}|$items"
+                "${o.medioPago}|${o.cliente}|${f2(o.descuento)}|${f2(o.recargo)}|${o.fecha.take(10)}|$items" +
+                "|${if (o.pendiente) 1 else 0}|${o.cobrada}"
         }
         return l.sorted()
     }
@@ -374,6 +375,104 @@ class CruzadaGestorTest {
         assertTrue(e.cel.operaciones().first().estaAnulada)
         assertEquals(10, e.porNombre("Avena").cantidad)
         e.iguales()
+    }
+
+    // 2.14.0: ventas pendientes de cobro
+    @Test fun lasPendientesSeCobranDesdeCualquieraDeLosDos() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 20, precios = listOf(Precio("", 100.0))))
+        e.emparejar()
+        val hoy = java.time.LocalDate.now()
+        fun reportePc(): String { e.pc.mandar("reporte $hoy $hoy"); return e.pc.esperar("REPORTE") }
+        // de la PC, cobrada en el celular
+        e.pc.vender(Triple(e.pc.id("Avena"), 4, 100.0), datos = JSONObject().put("cli", "Juana").put("pend", true))
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(16, e.porNombre("Avena").cantidad)
+        assertEquals("0.00 0 0", reportePc())
+        assertEquals(0.0, e.cel.reporte(hoy, hoy).ventas, 0.0)
+        assertTrue(e.cel.cobrarOperaciones(listOf(e.cel.pendientesDeCobro().single().id), "Efectivo").ok)
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals("400.00 1 4", reportePc())
+        // del celular, cobrada en la PC
+        val r = e.cel.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(e.porNombre("Avena").id, 2, "", 100.0)),
+            DatosVenta(cliente = "Beto", pendiente = true))
+        assertTrue(r.error, r.ok)
+        assertTrue(e.sincronizar().ok)
+        val enPc = e.pc.operaciones().first { it.getString("uuid") == e.cel.pendientesDeCobro().single().uuid }.getLong("id")
+        e.pc.orden("cobrar $enPc Mercado Pago")
+        assertTrue(e.sincronizar().ok)
+        assertTrue(e.cel.pendientesDeCobro().isEmpty())
+        assertEquals("Mercado Pago", e.cel.operaciones().first { it.cliente == "Beto" }.medioPago)
+        assertEquals(600.0, e.cel.reporte(hoy, hoy).ventas, 0.0)
+        e.iguales()
+    }
+
+    @Test fun cobradaEnLosDosLadosOAnuladaDelOtroQuedaIgual() {
+        for (caso in listOf("primero la PC", "primero el celular", "anula la PC", "anula el celular")) {
+            val e = Escenario()
+            e.pc.crear(prod("Avena", 10, precios = listOf(Precio("", 100.0))))
+            e.emparejar()
+            val enPc = e.pc.vender(Triple(e.pc.id("Avena"), 1, 100.0), datos = JSONObject().put("cli", "Juana").put("pend", true))
+            assertTrue(e.sincronizar().ok)
+            val enCel = e.cel.pendientesDeCobro().single().id
+            when (caso) {
+                "primero la PC" -> {
+                    e.pc.orden("cobrar $enPc Transferencia"); Thread.sleep(1100)      // la hora se guarda en segundos
+                    assertTrue(e.cel.cobrarOperaciones(listOf(enCel), "Efectivo").ok)
+                }
+                "primero el celular" -> {
+                    assertTrue(e.cel.cobrarOperaciones(listOf(enCel), "Transferencia").ok); Thread.sleep(1100)
+                    e.pc.orden("cobrar $enPc Efectivo")
+                }
+                "anula la PC" -> { e.pc.orden("anular $enPc"); assertTrue(e.cel.cobrarOperaciones(listOf(enCel), "Transferencia").ok) }
+                else -> { e.pc.orden("cobrar $enPc Transferencia"); assertTrue(e.cel.anularOperacion(enCel).ok) }
+            }
+            assertTrue(caso, e.sincronizar().ok)
+            assertEquals(caso, e.pc.resumen(), resumen(e.cel))
+            assertEquals(caso, "Transferencia", e.cel.operaciones().single().medioPago)
+            assertEquals(caso, caso.startsWith("anula"), e.cel.operaciones().single().estaAnulada)
+            assertEquals(caso, if (caso.startsWith("anula")) 10 else 9, e.porNombre("Avena").cantidad)
+            assertTrue(caso, e.sincronizar().ok)
+            assertEquals(caso, e.pc.resumen(), resumen(e.cel))
+        }
+    }
+
+    // Uno de los dos recibió la venta pendiente con la 2.13 (sin entenderla) y se actualizó después
+    @Test fun laPendienteSeCompletaEnElQueSeActualizaDespues() {
+        fun comoLa213(ruta: String) = sqlCrudo(ruta, "ALTER TABLE operaciones DROP COLUMN pendiente", "ALTER TABLE operaciones DROP COLUMN cobrada")
+        for (tarde in listOf("el celular", "la PC")) {
+            val rutaPc = dir.root.resolve("pc $tarde.db").path.replace(' ', '_')
+            val rutaCel = dir.root.resolve("cel $tarde.db").path.replace(' ', '_')
+            var pc = Pc(rutaPc)
+            var cel = stockEn(rutaCel)
+            pc.crear(prod("Avena", 10))
+            pc.mandar("codigo")
+            val r = ClienteSinc(cel, PERFIL_GESTOR.copy(puerto = pc.puerto)).emparejar("127.0.0.1", pc.puerto, pc.esperar("CODIGO"))
+            assertTrue(r.mensaje, r.ok)
+            pc.esperar("SINCRONIZADO")
+            pc.vender(Triple(pc.id("Avena"), 3, 100.0), datos = JSONObject().put("cli", "Juana").put("pend", true))
+            fun sincronizar() {
+                val p = cel.pares().single()
+                cel.guardarPar(p.copy(host = "127.0.0.1", puerto = pc.puerto))       // la PC cambia de puerto al reabrirse
+                val s = ClienteSinc(cel, PERFIL_GESTOR.copy(puerto = pc.puerto)).sincronizar(p.dispositivo)
+                assertTrue("$tarde: ${s.mensaje}", s.ok)
+                pc.esperar("SINCRONIZADO")
+            }
+            sincronizar()
+            cel.cerrar()
+            pc.salir()
+            comoLa213(if (tarde == "la PC") rutaPc else rutaCel)
+            pc = Pc(rutaPc)
+            cel = stockEn(rutaCel)
+            sincronizar()
+            assertEquals(tarde, 1, cel.pendientesDeCobro().size)
+            assertEquals(tarde, pc.resumen(), resumen(cel))
+            assertTrue(tarde, pc.resumen().any { it.startsWith("op|") && it.endsWith("|1|") })
+            cel.cerrar()
+            pc.salir()
+        }
     }
 
     @Test fun vendidoEnUnLadoYEliminadoEnElOtro() {

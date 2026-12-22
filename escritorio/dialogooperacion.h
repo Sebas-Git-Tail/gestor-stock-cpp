@@ -15,6 +15,7 @@ namespace Ui { class DialogoOperacion; }
  *    La cantidad no puede pasar del stock.
  *    Opcionales: medio de pago, cliente, descuento (se resta del total) y recargo (se suma), los dos en pesos o
  *    en porcentaje del subtotal.
+ *    Con «Queda pendiente de cobro» baja el stock pero se cobra después (DialogoPendientes): ahí hace falta el cliente.
  *  - Compra: solo cantidades (suma stock).
  * Los productos se cargan con los que estaban seleccionados en la tabla y se pueden agregar más con el buscador.
  */
@@ -41,6 +42,8 @@ public:
     void agregarDesdeTexto(const QString& texto);
     void fijarDatosVenta(const DatosVenta& d);
 
+    void ofrecerClientes(const QStringList& clientes);   // los que ya compraron, para completar el nombre
+
 protected:
     void keyPressEvent(QKeyEvent* e) override;   // el Enter del buscador no confirma
 
@@ -51,6 +54,7 @@ private:
     QComboBox* comboPresentacion(int fila) const;
     void quitarLinea();
     void recalcular();
+    void alCambiarPendiente(bool pendiente);
     void agregarDesdeBuscador();
 
     std::unique_ptr<Ui::DialogoOperacion> ui;

@@ -72,7 +72,8 @@ fun PantallaHistorial(c: Controlador, e: EstadoHistorial, alVolver: () -> Unit) 
                         Text(o.resumen, color = colores.tinta, maxLines = 1, overflow = TextOverflow.Ellipsis, textDecoration = tachado)
                         if (o.datos.isNotEmpty())
                             Text(o.datos, fontSize = 12.sp, color = colores.tintaSecundaria, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (o.estado.isNotEmpty()) Text(o.estado, fontSize = 12.sp, color = ROJO_ERROR)
+                        if (o.estado.isNotEmpty()) Text(o.estado, fontSize = 12.sp,
+                            color = if (o.anulada) ROJO_ERROR else if (o.faltaCobrar) colores.acento else colores.tintaSecundaria)
                         // El detalle, al tocarla
                         if (abierta) {
                             for (i in o.items) {

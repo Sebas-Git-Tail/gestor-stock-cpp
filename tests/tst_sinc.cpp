@@ -5,6 +5,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -535,6 +537,142 @@ private slots:
         QVERIFY(vieja.aplicarCambios(filas).ok);
         QCOMPARE(porNombre(vieja, "Avena").cantidad, 10);
         QVERIFY(!vieja.operaciones().first().estaAnulada());
+    }
+
+    // ---------------------------------------------------------------- 2.14.0: ventas pendientes de cobro
+    static DatosVenta pendienteDe(const QString& cliente)
+    {
+        DatosVenta d;
+        d.pendiente = true;
+        d.cliente = cliente;
+        return d;
+    }
+
+    void pendienteEnLaPcSeCobraEnElCelular()
+    {
+        Escenario e;
+        e.pc.crear(producto("Avena", 10, {}, {{"", 100}}));
+        QVERIFY(e.emparejar());
+        QVERIFY(e.pc.registrarOperacion(TipoOperacion::Venta, {{idDe(e.pc, "Avena"), 4, QString(), 100}}, pendienteDe("Juana")).ok);
+        QVERIFY(e.sincronizar().ok);
+        QCOMPARE(porNombre(e.cel, "Avena").cantidad, 6);
+        QCOMPARE(e.cel.pendientesDeCobro().size(), 1);
+        const QDate hoy = QDate::currentDate();
+        QCOMPARE(e.cel.reporte(hoy, hoy).ventas, 0.0);
+
+        QVERIFY(e.cel.cobrarOperaciones({e.cel.pendientesDeCobro().first().id}, "Efectivo").ok);
+        QVERIFY(e.sincronizar().ok);
+        for (Stock* s : {&e.pc, &e.cel}) {
+            QVERIFY(s->pendientesDeCobro().isEmpty());
+            QCOMPARE(s->operaciones().first().medioPago, QString("Efectivo"));
+            QCOMPARE(s->reporte(hoy, hoy).ventas, 400.0);
+            QCOMPARE(porNombre(*s, "Avena").cantidad, 6);
+        }
+        QCOMPARE(e.sincronizar().recibidas, 0);                     // no rebota
+    }
+
+    void cobradaEnLosDosLadosQuedaConUnSoloCobro()
+    {
+        for (const bool primeroLaPc : {true, false}) {
+            Escenario e;
+            e.pc.crear(producto("Avena", 10, {}, {{"", 100}}));
+            QVERIFY(e.emparejar());
+            QVERIFY(e.pc.registrarOperacion(TipoOperacion::Venta, {{idDe(e.pc, "Avena"), 1, QString(), 100}}, pendienteDe("Juana")).ok);
+            QVERIFY(e.sincronizar().ok);
+            Stock& primero = primeroLaPc ? e.pc : e.cel;
+            Stock& segundo = primeroLaPc ? e.cel : e.pc;
+            QVERIFY(primero.cobrarOperaciones({primero.operaciones().first().id}, "Transferencia").ok);
+            QTest::qWait(1100);                                     // la hora se guarda en segundos
+            QVERIFY(segundo.cobrarOperaciones({segundo.operaciones().first().id}, "Efectivo").ok);
+            QVERIFY(e.sincronizar().ok);
+            QCOMPARE(e.pc.operaciones().first().medioPago, QString("Transferencia"));    // vale el primero
+            QCOMPARE(e.cel.operaciones().first().medioPago, QString("Transferencia"));
+            QCOMPARE(e.pc.operaciones().first().cobrada, e.cel.operaciones().first().cobrada);
+            const QDate hoy = QDate::currentDate();
+            QCOMPARE(e.pc.reporte(hoy, hoy).ventas, 100.0);
+            QCOMPARE(e.sincronizar().recibidas, 0);
+        }
+    }
+
+    void cobradaDeUnLadoYAnuladaDelOtroQuedaAnuladaEnLosDos()
+    {
+        for (const bool cobraLaPc : {true, false}) {
+            Escenario e;
+            e.pc.crear(producto("Avena", 10, {}, {{"", 100}}));
+            QVERIFY(e.emparejar());
+            QVERIFY(e.pc.registrarOperacion(TipoOperacion::Venta, {{idDe(e.pc, "Avena"), 1, QString(), 100}}, pendienteDe("Juana")).ok);
+            QVERIFY(e.sincronizar().ok);
+            Stock& cobra = cobraLaPc ? e.pc : e.cel;
+            Stock& anula = cobraLaPc ? e.cel : e.pc;
+            QVERIFY(cobra.cobrarOperaciones({cobra.operaciones().first().id}, "Efectivo").ok);
+            QVERIFY(anula.anularOperacion(anula.operaciones().first().id).ok);
+            QVERIFY(e.sincronizar().ok);
+            const QDate hoy = QDate::currentDate();
+            for (Stock* s : {&e.pc, &e.cel}) {
+                QVERIFY(s->operaciones().first().estaAnulada());
+                QCOMPARE(s->operaciones().first().medioPago, QString("Efectivo"));
+                QCOMPARE(s->reporte(hoy, hoy).ventas, 0.0);
+                QCOMPARE(porNombre(*s, "Avena").cantidad, 10);
+            }
+            QCOMPARE(e.sincronizar().recibidas, 0);
+        }
+    }
+
+    void alActualizarseSeCompletaUnaPendienteQueLlegoAntes()
+    {
+        // La versión vieja no entiende «pend»: la guarda como una venta común. Al actualizarse la vuelve a mandar y el
+        // otro, que sabe que es pendiente, se la devuelve completa. Vale para la PC y para el celular
+        QTemporaryDir dir;
+        const QString ruta = dir.filePath("vieja.db");
+        Stock otro(":memory:");
+        otro.crear(producto("Avena", 10));
+        QVERIFY(otro.registrarOperacion(TipoOperacion::Venta, {{idDe(otro, "Avena"), 3, QString(), 100}}, pendienteDe("Juana")).ok);
+        QVERIFY(otro.registrarOperacion(TipoOperacion::Venta, {{idDe(otro, "Avena"), 1, QString(), 100}}, {"Efectivo", "Ana", 0}).ok);
+        const QDate hoy = QDate::currentDate();
+        qint64 enviado = 0;
+        {
+            Stock vieja(ruta);
+            QJsonArray filas;
+            for (const QJsonValue& v : otro.cambiosDesde(0)) {
+                QJsonObject o = v.toObject();
+                o.remove(QLatin1String("pend"));
+                filas.append(o);
+            }
+            QVERIFY(vieja.aplicarCambios(filas).ok);
+            QCOMPARE(vieja.reporte(hoy, hoy).ventas, 400.0);
+            enviado = vieja.secuencia();
+        }
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "vieja");     // como la dejó la 2.13
+            db.setDatabaseName(ruta);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec("ALTER TABLE operaciones DROP COLUMN pendiente"));
+            QVERIFY(q.exec("ALTER TABLE operaciones DROP COLUMN cobrada"));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("vieja");
+        {
+            Stock nueva(ruta);
+            const QJsonArray salen = nueva.cambiosDesde(enviado);
+            QCOMPARE(salen.size(), 2);
+            const ResultadoAplicar r = otro.aplicarCambios(salen);
+            QVERIFY(r.ok);
+            QCOMPARE(r.ganadorasLocales.size(), 1);                 // solo la pendiente; la común ya estaba bien
+            QCOMPARE(r.aplicadas, 0);
+            QCOMPARE(otro.pendientesDeCobro().size(), 1);
+            const ResultadoAplicar vuelta = nueva.aplicarCambios(otro.filasPorUuid(r.ganadorasLocales));
+            QVERIFY(vuelta.ok);
+            QVERIFY(vuelta.ganadorasLocales.isEmpty());
+            QCOMPARE(nueva.operaciones().size(), 2);
+            QCOMPARE(nueva.pendientesDeCobro().size(), 1);
+            QCOMPARE(nueva.cantidadSinCobrar(), 1);
+            QCOMPARE(nueva.reporte(hoy, hoy).ventas, 100.0);
+            QCOMPARE(porNombre(nueva, "Avena").cantidad, 6);
+            enviado = nueva.secuencia();
+        }
+        Stock otraVez(ruta);                                        // una sola vez, no cada vez que se abre
+        QCOMPARE(otraVez.cambiosDesde(enviado).size(), 0);
     }
 
     void deshacerEliminarLlegaAlOtroLado()

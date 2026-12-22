@@ -3,6 +3,7 @@
 #include "ui_dialogo_operacion.h"
 #include "util.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
 #include <QDoubleSpinBox>
@@ -119,7 +120,8 @@ DialogoOperacion::DialogoOperacion(TipoOperacion tipo, const QList<Producto>& pr
             recalcular();
         });
     }
-    for (QWidget* w : std::initializer_list<QWidget*>{ui->labelMedioPago, ui->comboMedioPago, ui->labelCliente, ui->inputCliente,
+    connect(ui->checkPendiente, &QCheckBox::toggled, this, &DialogoOperacion::alCambiarPendiente);
+    for (QWidget* w : std::initializer_list<QWidget*>{ui->labelMedioPago, ui->comboMedioPago, ui->labelCliente, ui->inputCliente, ui->checkPendiente,
                                                      ui->labelDescuento, ui->spinDescuento, ui->comboTipoDescuento,
                                                      ui->labelRecargo, ui->spinRecargo, ui->comboTipoRecargo})
         w->setVisible(venta_);
@@ -129,6 +131,27 @@ DialogoOperacion::DialogoOperacion(TipoOperacion tipo, const QList<Producto>& pr
 }
 
 DialogoOperacion::~DialogoOperacion() = default;
+
+void DialogoOperacion::ofrecerClientes(const QStringList& clientes)
+{
+    auto* completer = new QCompleter(clientes, this);
+    completer->setCaseSensitivity(Qt::CaseInsensitive);
+    completer->setFilterMode(Qt::MatchContains);
+    ui->inputCliente->setCompleter(completer);
+}
+
+// Pendiente de cobro: el medio de pago se elige recién al cobrarla, y hay que saber quién se lo lleva
+void DialogoOperacion::alCambiarPendiente(bool pendiente)
+{
+    if (pendiente) ui->comboMedioPago->setCurrentIndex(0);
+    ui->comboMedioPago->setEnabled(!pendiente);
+    ui->labelMedioPago->setEnabled(!pendiente);
+    ui->comboMedioPago->lineEdit()->setPlaceholderText(pendiente ? tr("Se elige al cobrar") : tr("¿Cómo te pagaron?"));
+    ui->inputCliente->setPlaceholderText(pendiente ? tr("¿Quién se lo lleva?") : tr("(opcional)"));
+    ui->labelTitulo->setText(pendiente ? tr("Venta: baja el stock y se cobra después") : tr("Venta: baja el stock y suma el importe"));
+    ui->buttonBox->button(QDialogButtonBox::Ok)->setText(pendiente ? tr("Confirmar y cobrar después") : tr("Confirmar venta"));
+    if (pendiente && ui->inputCliente->text().trimmed().isEmpty()) ui->inputCliente->setFocus();
+}
 
 int DialogoOperacion::filaDe(qint64 id) const
 {
@@ -348,6 +371,7 @@ DatosVenta DialogoOperacion::datosVenta() const
     d.descuentoEnPorcentaje = ui->comboTipoDescuento->currentIndex() == 1;
     d.recargo = ui->spinRecargo->value();
     d.recargoEnPorcentaje = ui->comboTipoRecargo->currentIndex() == 1;
+    d.pendiente = ui->checkPendiente->isChecked();
     return d;
 }
 
@@ -360,6 +384,7 @@ void DialogoOperacion::fijarDatosVenta(const DatosVenta& d)
     ui->spinDescuento->setValue(d.descuento);
     ui->comboTipoRecargo->setCurrentIndex(d.recargoEnPorcentaje ? 1 : 0);
     ui->spinRecargo->setValue(d.recargo);
+    ui->checkPendiente->setChecked(d.pendiente);
 }
 
 QList<LineaOperacion> DialogoOperacion::lineas() const
@@ -430,6 +455,15 @@ void DialogoOperacion::accept()
     if (!sinStock.isEmpty()) {
         QMessageBox::warning(this, windowTitle(),
                              tr("No hay stock de:\n• %1\n\nQuitalos de la lista para continuar.").arg(sinStock.join(QStringLiteral("\n• "))));
+        return;
+    }
+    if (venta_ && datosVenta().pendiente) {
+        if (datosVenta().cliente.isEmpty()) {
+            QMessageBox::warning(this, windowTitle(), tr("Escribí el cliente: hace falta para saber después a quién cobrarle."));
+            ui->inputCliente->setFocus();
+            return;
+        }
+        QDialog::accept();                        // el medio de pago se pregunta al cobrarla
         return;
     }
     // Pedido de la tía (30/11): «no siempre aparece en qué forma se hizo el cobro». El campo sigue siendo

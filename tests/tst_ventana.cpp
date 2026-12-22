@@ -4,6 +4,7 @@
 #include "dialogoproducto.h"
 #include "dialogoreportes.h"
 #include "dialogohistorial.h"
+#include "dialogopendientes.h"
 #include "dialogosincronizacion.h"
 #include "portapapeles.h"
 #include "sincronizacion.h"
@@ -32,6 +33,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QToolButton>
 #include <QToolTip>
 #include <QHelpEvent>
 #include <QTableView>
@@ -1311,6 +1313,118 @@ private slots:
             QWidget* w = tabla->cellWidget(0, c);
             QVERIFY2((w ? w->toolTip() : tabla->item(0, c)->toolTip()).contains("En consignación"), qPrintable(QString::number(c)));
         }
+    }
+
+    // 2.14.0: vender y cobrar después
+    void laVentaPendientePideElClienteYNoElMedioDePago()
+    {
+        DialogoOperacion d(TipoOperacion::Venta, stock_->listar(), {id(0)});
+        d.ofrecerClientes({"Juana Pérez"});
+        QStringList avisos;
+        Conductor c([&](QWidget* w) {
+            if (auto* m = qobject_cast<QMessageBox*>(w)) { avisos << m->text(); m->accept(); }
+        });
+        auto* medio = d.findChild<QComboBox*>("comboMedioPago");
+        d.fijarDatosVenta({"Efectivo", "", 0});
+        auto* pendiente = d.findChild<QCheckBox*>("checkPendiente");
+        pendiente->setChecked(true);
+        QVERIFY(!medio->isEnabled());
+        QVERIFY(medio->currentText().isEmpty());
+        QVERIFY(d.datosVenta().pendiente);
+        d.accept();
+        QCOMPARE(avisos.size(), 1);
+        QVERIFY(avisos.first().contains("cliente"));
+        QVERIFY(d.result() != QDialog::Accepted);
+        d.findChild<QLineEdit*>("inputCliente")->setText("Juana Pérez");
+        pendiente->setChecked(false);                                                // se arrepiente: vuelve a ser común
+        QVERIFY(medio->isEnabled());
+        pendiente->setChecked(true);
+        d.accept();
+        QCOMPARE(avisos.size(), 1);                                                  // sin preguntar el medio de pago
+        QVERIFY(d.result() == QDialog::Accepted);
+        DialogoOperacion compra(TipoOperacion::Compra, stock_->listar(), {id(0)});
+        QVERIFY(compra.findChild<QCheckBox*>("checkPendiente")->isHidden());
+    }
+
+    void pendientesPorClienteSeCobranYSeAnulan()
+    {
+        const auto fiar = [this](int n, int cantidad, const QString& cliente) {
+            DatosVenta d;
+            d.pendiente = true;
+            d.cliente = cliente;
+            QVERIFY(stock_->registrarOperacion(TipoOperacion::Venta, {{id(n), cantidad, "500 g", 1000}}, d).ok);
+        };
+        fiar(0, 1, "Juana Pérez");
+        fiar(1, 2, "juana perez");
+        fiar(2, 1, "Beto");
+        const QDate hoy = QDate::currentDate();
+        auto w = abrir();
+        const auto textoBoton = [&w] {
+            for (const QToolButton* b : w->findChildren<QToolButton*>()) if (b->text().startsWith("Pendientes")) return b->text();
+            return QString();
+        };
+        QCOMPARE(textoBoton(), QString("Pendientes (3)"));
+
+        DialogoHistorial h(*stock_);
+        QCOMPARE(h.arbol()->topLevelItem(0)->text(5), QString("Pendiente de cobro"));
+        QVERIFY(h.textoResumen().startsWith("0 ventas por"));
+        QVERIFY(h.textoResumen().contains("3 sin cobrar"));
+
+        DialogoPendientes d(*stock_);
+        QCOMPARE(d.arbol()->topLevelItemCount(), 2);                                 // Beto y Juana, aunque la escribió distinto
+        QCOMPARE(d.arbol()->topLevelItem(0)->text(0), QString("Beto"));
+        QCOMPARE(d.arbol()->topLevelItem(1)->childCount(), 2);
+        QCOMPARE(d.arbol()->topLevelItem(1)->text(2), formatearPrecio(3000));
+        QVERIFY(d.textoResumen().contains(formatearPrecio(4000)));
+        auto* cobrar = d.findChild<QPushButton*>("btnCobrar");
+        auto* anular = d.findChild<QPushButton*>("btnAnular");
+        QVERIFY(!cobrar->isEnabled() && !anular->isEnabled());
+        d.elegir(1);
+        QVERIFY(cobrar->isEnabled() && !anular->isEnabled());                        // anular, de a una
+
+        QString medio = "";
+        int preguntas = 0;
+        Conductor c([&](QWidget* v) {
+            if (auto* m = qobject_cast<QMessageBox*>(v)) {
+                for (QAbstractButton* b : m->buttons()) if (b->text() == "Anular") { b->click(); return; }
+            }
+            if (v->objectName() != "dialogoCobrar") return;
+            ++preguntas;
+            auto* botones = v->findChild<QDialogButtonBox*>();
+            auto* ok = botones->button(QDialogButtonBox::Ok);
+            v->findChild<QComboBox*>("comboMedioCobro")->setCurrentText(medio);
+            if (medio.isEmpty()) { QVERIFY(!ok->isEnabled()); botones->button(QDialogButtonBox::Cancel)->click(); }
+            else ok->click();
+        });
+        d.cobrarElegidas();                                                          // cancelar no cobra
+        QCOMPARE(preguntas, 1);
+        QVERIFY(!d.huboCambios());
+        QCOMPARE(stock_->pendientesDeCobro().size(), 3);
+        medio = "Transferencia";
+        d.elegir(1);
+        d.cobrarElegidas();                                                          // las dos de Juana juntas
+        QVERIFY(d.huboCambios());
+        QCOMPARE(d.arbol()->topLevelItemCount(), 1);
+        QCOMPARE(stock_->reporte(hoy, hoy).ventas, 3000.0);
+
+        const int antes = stock_->obtener(id(2))->cantidad;
+        d.elegir(0, 0);
+        QVERIFY(anular->isEnabled());
+        d.show();                                                                    // Enter cobra, nunca anula
+        medio.clear();
+        const int preguntasAntes = preguntas;
+        QTest::keyClick(d.arbol(), Qt::Key_Return);
+        QCOMPARE(preguntas, preguntasAntes + 1);
+        QCOMPARE(stock_->obtener(id(2))->cantidad, antes);
+        QCOMPARE(d.arbol()->topLevelItemCount(), 1);
+        d.anularElegida();                                                           // Beto devolvió
+        QCOMPARE(stock_->obtener(id(2))->cantidad, antes + 1);
+        QCOMPARE(d.arbol()->topLevelItemCount(), 0);
+        QVERIFY(d.textoResumen().startsWith("No hay ventas pendientes"));
+        w->refrescar();
+        QCOMPARE(textoBoton(), QString("Pendientes"));
+        DialogoHistorial despues(*stock_);
+        QVERIFY(despues.textoResumen().startsWith("2 ventas por"));
     }
 
     void laVentaNoTieneVencimientoPeroAvisaEnElNombre()

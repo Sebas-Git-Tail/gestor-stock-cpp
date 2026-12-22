@@ -25,6 +25,8 @@ using namespace dbi;
 //   "mp":"Efectivo" (medio de pago), "cli":"Juana" (cliente) y "desc":500.0 (descuento, ya restado de "tot").
 //   Desde la 2.11.0 también "rec":300.0 (recargo en pesos, ya sumado a "tot"). Los porcentajes no viajan: se
 //   guardan pasados a pesos.
+//   Desde la 2.14.0 «op» puede traer "pend":1 (se cobra después) y "cob":"2026-12-22T10:00:00" (cuándo se cobró).
+//   Una versión anterior los ignora: el stock le queda bien, pero cuenta la venta como cobrada desde el primer día.
 //   Las versiones anteriores los ignoran; el stock de una anulación viaja como ajustes («aj»), que sí entienden.
 
 QJsonObject Stock::jsonColumna(qint64 id) const
@@ -74,8 +76,8 @@ QJsonObject Stock::jsonAjuste(qint64 id) const
 
 QJsonObject Stock::jsonOperacion(qint64 id) const
 {
-    QSqlQuery q = consulta(db_, "SELECT uuid, modificado, autor, tipo, fecha, total, anulada, medio_pago, cliente, descuento, recargo "
-                                "FROM operaciones WHERE id = ?", {id});
+    QSqlQuery q = consulta(db_, "SELECT uuid, modificado, autor, tipo, fecha, total, anulada, medio_pago, cliente, descuento, recargo, "
+                                "pendiente, cobrada FROM operaciones WHERE id = ?", {id});
     if (!q.next()) return {};
     QJsonObject o{{"t", "op"}, {"u", q.value(0).toString()}, {"mod", q.value(1).toLongLong()}, {"aut", q.value(2).toString()},
                   {"tp", q.value(3).toString()}, {"f", q.value(4).toString()}, {"tot", q.value(5).toDouble()}};
@@ -84,6 +86,8 @@ QJsonObject Stock::jsonOperacion(qint64 id) const
     if (!q.value(8).toString().isEmpty()) o.insert(QStringLiteral("cli"), q.value(8).toString());
     if (q.value(9).toDouble() > 0) o.insert(QStringLiteral("desc"), q.value(9).toDouble());
     if (q.value(10).toDouble() > 0) o.insert(QStringLiteral("rec"), q.value(10).toDouble());
+    if (q.value(11).toInt()) o.insert(QStringLiteral("pend"), 1);
+    if (!q.value(12).toString().isEmpty()) o.insert(QStringLiteral("cob"), q.value(12).toString());
     QJsonArray items;
     QSqlQuery i = consulta(db_, "SELECT producto_uuid, nombre, presentacion, cantidad, precio_unitario FROM operacion_items "
                                 "WHERE operacion_id = ? ORDER BY id", {id});
@@ -264,29 +268,53 @@ ResultadoAplicar Stock::aplicarCambios(const QJsonArray& filas)
                     r.aceptadas << uuid;
                 } else {
                     const QString anulada = o.value(QLatin1String("anul")).toString();
-                    QSqlQuery existente = consulta(db_, "SELECT id, anulada, recargo FROM operaciones WHERE uuid = ?", {uuid});
+                    const bool pendiente = o.value(QLatin1String("pend")).toInt() != 0;
+                    const QString cobrada = o.value(QLatin1String("cob")).toString(), medioPago = o.value(QLatin1String("mp")).toString();
+                    QSqlQuery existente = consulta(db_, "SELECT id, anulada, recargo, pendiente, cobrada, medio_pago FROM operaciones WHERE uuid = ?", {uuid});
                     if (existente.next()) {
                         // Si llegó cuando este equipo tenía la 2.10 (sin la columna), el recargo quedó en 0: se completa
                         // si la venta vuelve a llegar. Es un dato que ya tiene el otro lado: no se marca como cambio
                         const double recargo = o.value(QLatin1String("rec")).toDouble();
                         if (recargo > 0 && existente.value(2).toDouble() <= 0)
                             consulta(db_, "UPDATE operaciones SET recargo = ? WHERE id = ?", {recargo, existente.value(0)});
-                        // Las ventas y compras no cambian nunca, salvo para quedar anuladas (2.10.0). El stock no se
-                        // toca acá: lo devuelven los ajustes de la anulación, que llegan aparte
+                        // Lo mismo si era pendiente de cobro y llegó cuando este equipo tenía la 2.13
+                        if (pendiente && existente.value(3).toInt() == 0)
+                            consulta(db_, "UPDATE operaciones SET pendiente = 1 WHERE id = ?", {existente.value(0)});
+                        // Las ventas y compras no cambian nunca, salvo para quedar anuladas (2.10.0) o cobradas (2.14.0).
+                        // El stock no se toca acá: lo devuelven los ajustes de la anulación, que llegan aparte
                         if (!anulada.isEmpty() && existente.value(1).toString().isEmpty()) {
                             consulta(db_, "UPDATE operaciones SET anulada = ?, modificado = ?, autor = ?, cambio = ? WHERE id = ?",
                                      {anulada, mod, aut, siguienteCambio(), existente.value(0)});
                             ++r.aplicadas;
                         }
+                        // Cobrada en los dos lados antes de sincronizar: vale el primer cobro (a igual hora, el orden
+                        // del medio de pago), así los dos quedan con lo mismo
+                        const QString cobradaAca = existente.value(4).toString(), medioAca = existente.value(5).toString();
+                        const bool ganaSuCobro = !cobrada.isEmpty()
+                            && (cobradaAca.isEmpty() || cobrada < cobradaAca || (cobrada == cobradaAca && medioPago < medioAca));
+                        if (ganaSuCobro) {
+                            consulta(db_, "UPDATE operaciones SET cobrada = ?, medio_pago = ?, modificado = ?, autor = ?, cambio = ? WHERE id = ?",
+                                     {cobrada, texto(medioPago), mod, aut, siguienteCambio(), existente.value(0)});
+                            ++r.aplicadas;
+                        }
+                        // Si acá se sabe algo que el otro todavía no (se anuló o se cobró de este lado), hay que devolvérselo
+                        const bool faltaAlla = (anulada.isEmpty() && !existente.value(1).toString().isEmpty())
+                            || (!pendiente && existente.value(3).toInt() != 0)
+                            || (!ganaSuCobro && !cobradaAca.isEmpty() && (cobrada != cobradaAca || medioPago != medioAca));
+                        if (faltaAlla) {
+                            r.ganadorasLocales << uuid;
+                            continue;
+                        }
                     } else {
                         const QString tipo = o.value(QLatin1String("tp")).toString() == QLatin1String("compra") ? QStringLiteral("compra") : QStringLiteral("venta");
                         QSqlQuery q = consulta(db_, "INSERT INTO operaciones (uuid, tipo, fecha, total, anulada, medio_pago, cliente, descuento, "
-                                                    "recargo, modificado, autor, cambio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                                    "recargo, pendiente, cobrada, modificado, autor, cambio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                                {uuid, tipo, texto(o.value(QLatin1String("f")).toString()), o.value(QLatin1String("tot")).toDouble(),
-                                                texto(anulada), texto(o.value(QLatin1String("mp")).toString()),
+                                                texto(anulada), texto(medioPago),
                                                 texto(o.value(QLatin1String("cli")).toString()),
                                                 qMax(0.0, o.value(QLatin1String("desc")).toDouble()),
-                                                qMax(0.0, o.value(QLatin1String("rec")).toDouble()), mod, aut, siguienteCambio()});
+                                                qMax(0.0, o.value(QLatin1String("rec")).toDouble()), pendiente ? 1 : 0, texto(cobrada),
+                                                mod, aut, siguienteCambio()});
                         const qint64 idOperacion = q.lastInsertId().toLongLong();
                         for (const QJsonValue& iv : o.value(QLatin1String("it")).toArray()) {
                             const QJsonObject io = iv.toObject();

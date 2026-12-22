@@ -5,6 +5,7 @@
 #include "dialogoproducto.h"
 #include "dialogoreportes.h"
 #include "dialogohistorial.h"
+#include "dialogopendientes.h"
 #include "dialogosincronizacion.h"
 #include "importarexcel.h"
 #include "portapapeles.h"
@@ -178,6 +179,7 @@ void VentanaPrincipal::conectar()
     connect(ui->actionSincronizar, &QAction::triggered, this, &VentanaPrincipal::abrirSincronizacion);
     connect(ui->actionReportes, &QAction::triggered, this, [this] { abrirReportes(false); });
     connect(ui->actionHistorial, &QAction::triggered, this, &VentanaPrincipal::historial);
+    connect(ui->actionPendientes, &QAction::triggered, this, &VentanaPrincipal::pendientes);
     connect(ui->labelAvisos, &QLabel::linkActivated, this, [this] { abrirReportes(true); });
     ui->tablaProductos->installEventFilter(this);   // Ctrl+C y Ctrl+V cuando la tabla tiene el foco
 
@@ -450,6 +452,7 @@ void VentanaPrincipal::refrescar()
     buscando_ = buscandoAhora;
     filtroAnterior_ = filtro;
     actualizarAvisos();
+    actualizarPendientes();
 }
 
 // ====================================================================== acciones
@@ -598,13 +601,15 @@ void VentanaPrincipal::armarEstilo()
         boton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         boton->setText(accion->text().remove(QStringLiteral("…")).remove(QStringLiteral(" y avisos"))
                            .remove(QStringLiteral(" con el celular")).remove(QStringLiteral(" de la tabla"))
-                           .remove(QStringLiteral(" de ventas y compras")));
+                           .remove(QStringLiteral(" de ventas y compras"))
+                           .replace(QStringLiteral("Ventas pendientes de cobro"), QStringLiteral("Pendientes")));
         boton->setToolTip(accion->text());
         ui->layoutSuperior->insertWidget(ui->layoutSuperior->indexOf(ui->btnMenu), boton);
         return boton;
     };
     botonBarra(ui->actionReportes, QStringLiteral("grafico"));
     botonBarra(ui->actionHistorial, QStringLiteral("reloj"));
+    btnPendientes_ = botonBarra(ui->actionPendientes, QStringLiteral("dinero"));
     botonBarra(ui->actionSincronizar, QStringLiteral("sincronizar"));
     botonBarra(ui->actionColumnas, QStringLiteral("columnas"));
     ui->actionImportar->setIcon(tema::icono(QStringLiteral("subir")));
@@ -697,6 +702,7 @@ void VentanaPrincipal::operacion(TipoOperacion tipo)
     if (ids.isEmpty() && idActual()) ids << idActual();
 
     DialogoOperacion dlg(tipo, stock_->listar(), ids, this);    // dentro se pueden agregar más productos con el buscador
+    dlg.ofrecerClientes(stock_->clientes());
     if (dlg.exec() != QDialog::Accepted) return;
 
     const ResultadoOperacion r = stock_->registrarOperacion(tipo, dlg.lineas(), dlg.datosVenta());
@@ -706,7 +712,13 @@ void VentanaPrincipal::operacion(TipoOperacion tipo)
         return;
     }
     refrescar();
-    if (tipo == TipoOperacion::Venta) {
+    if (dlg.datosVenta().pendiente) {
+        const QString cliente = dlg.datosVenta().cliente, importe = formatearPrecio(r.total);
+        statusBar()->showMessage(tr("Pendiente de cobro: %1 debe %2").arg(cliente, importe), 8000);
+        QMessageBox::information(this, tr("Venta pendiente de cobro"),
+                                 tr("%1 se lleva los productos y debe %2.\n\nCuando te pague, entrá a «Pendientes» (arriba) y tocá «Cobrar».")
+                                     .arg(cliente, importe));
+    } else if (tipo == TipoOperacion::Venta) {
         statusBar()->showMessage(tr("Venta registrada: %1").arg(formatearPrecio(r.total)), 8000);
         QMessageBox::information(this, tr("Venta registrada"), tr("Total de la venta: %1").arg(formatearPrecio(r.total)));
     } else {
@@ -1046,6 +1058,20 @@ void VentanaPrincipal::historial()
     DialogoHistorial dialogo(*stock_, this);
     dialogo.exec();
     if (dialogo.huboCambios()) refrescar();       // se anuló algo: cambió el stock
+}
+
+void VentanaPrincipal::pendientes()
+{
+    DialogoPendientes dialogo(*stock_, this);
+    dialogo.exec();
+    refrescar();                                  // el número del botón y, si se anuló algo, el stock
+}
+
+void VentanaPrincipal::actualizarPendientes()
+{
+    if (!btnPendientes_) return;
+    const int cuantas = stock_->cantidadSinCobrar();
+    btnPendientes_->setText(cuantas ? tr("Pendientes (%1)").arg(cuantas) : tr("Pendientes"));
 }
 
 void VentanaPrincipal::abrirReportes(bool avisos)

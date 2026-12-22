@@ -7,6 +7,7 @@
 #include <memory>
 
 class QLabel;
+class QToolButton;
 class QPushButton;
 class QSettings;
 class QStackedWidget;
@@ -62,6 +63,7 @@ public slots:
     void abrirSincronizacion();   // ventana para emparejar el celular
     void abrirReportes(bool avisos = false);   // ventas, ganancia y avisos de stock y vencimientos
     void historial();             // ventas y compras hechas, con su detalle; se pueden anular
+    void pendientes();            // ventas pendientes de cobro, por cliente; ahí se cobran
     void actualizarAvisos();      // el aviso arriba de la tabla («⚠ 3 avisos: …»)
     void copiar();                // Ctrl+C: los renglones seleccionados al portapapeles
     void pegar();                 // Ctrl+V: los renglones del portapapeles como productos nuevos
@@ -84,6 +86,7 @@ private:
     QList<Columna> columnasPropias() const;          // para copiar, pegar y exportar
     void valorDeCelda(const Producto& p, const Columna& c, QString* texto, QVariant* orden) const;
     void operacion(TipoOperacion tipo);
+    void actualizarPendientes();                     // el número del botón «Pendientes» de arriba
     void menuContextual(const QPoint& pos);
     void irAFila(int fila, QAbstractItemView::ScrollHint donde);
     QList<qint64> idsSeleccionadosEnOrden() const;   // en el orden en que se ven en la tabla
@@ -99,6 +102,7 @@ private:
     Qt::SortOrder sentidoOrden_ = Qt::AscendingOrder;
 
     // Estilo (comun/ui)
+    QToolButton* btnPendientes_ = nullptr;           // arriba: «Pendientes (3)»
     QStackedWidget* pilaTabla_ = nullptr;            // la tabla o, si no hay nada para mostrar, el estado vacío
     tema::EstadoVacio* vacio_ = nullptr;
     QLabel* chipTotal_ = nullptr;                    // abajo: cuántos productos hay

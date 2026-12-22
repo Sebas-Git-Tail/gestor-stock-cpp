@@ -173,6 +173,11 @@
     <string>Historial de ventas y compras…</string>
    </property>
   </action>
+  <action name="actionPendientes">
+   <property name="text">
+    <string>Ventas pendientes de cobro…</string>
+   </property>
+  </action>
   <action name="actionAcerca">
    <property name="text">
     <string>Acerca de</string>

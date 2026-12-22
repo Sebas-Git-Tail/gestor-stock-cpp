@@ -954,6 +954,90 @@ private slots:
         QCOMPARE(memoria.copiaDiaria().id, qint64(0));
     }
 
+    // 2.14.0: ventas pendientes de cobro
+    void ventaPendienteBajaElStockYSumaRecienAlCobrarla()
+    {
+        QTemporaryDir dir;
+        const QString ruta = dir.filePath("pendiente.db");
+        Stock s(ruta);
+        const qint64 avena = s.crear(producto("Avena", 10, {{"", 1000}})).id;
+        DatosVenta d;
+        d.pendiente = true;
+        d.medioPago = "Efectivo";
+        QVERIFY(!s.registrarOperacion(TipoOperacion::Venta, {{avena, 2, QString(), 1000}}, d).ok);     // falta el cliente
+        QCOMPARE(s.obtener(avena)->cantidad, 10);
+        d.cliente = " Juana  Pérez ";
+        const ResultadoOperacion v = s.registrarOperacion(TipoOperacion::Venta, {{avena, 2, QString(), 1000}}, d);
+        QVERIFY2(v.ok, qPrintable(v.error));
+        QCOMPARE(s.obtener(avena)->cantidad, 8);                    // el stock baja en el momento
+        const QDate hoy = QDate::currentDate(), ayer = hoy.addDays(-1);
+        QCOMPARE(s.reporte(hoy, hoy).ventas, 0.0);                  // los montos, no
+        QCOMPARE(s.reporte(hoy, hoy).cantidadVentas, 0);
+        QCOMPARE(s.reporte(hoy, hoy).unidadesVendidas, 0);
+        QVERIFY(s.reporte(hoy, hoy).ventasPorDia.isEmpty());
+        QCOMPARE(s.pendientesDeCobro().size(), 1);
+        QVERIFY(s.pendientesDeCobro().first().faltaCobrar());
+        QVERIFY(s.pendientesDeCobro().first().medioPago.isEmpty()); // se anota al cobrar
+
+        // Se la llevó ayer y la paga hoy: suma hoy
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "ayer");
+            db.setDatabaseName(ruta);
+            QVERIFY(db.open());
+            QVERIFY(QSqlQuery(db).exec("UPDATE operaciones SET fecha = '" + ayer.toString(Qt::ISODate) + "T10:00:00'"));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("ayer");
+        QVERIFY(s.cobrarOperaciones({v.id}, "Transferencia").ok);
+        QCOMPARE(s.obtener(avena)->cantidad, 8);                    // el stock no se vuelve a tocar
+        QCOMPARE(s.reporte(ayer, ayer).ventas, 0.0);
+        QCOMPARE(s.reporte(hoy, hoy).ventas, 2000.0);
+        QCOMPARE(s.reporte(hoy, hoy).cantidadVentas, 1);
+        QCOMPARE(s.reporte(hoy, hoy).ventasPorDia.first().first, hoy);
+        QCOMPARE(s.reporte(hoy, hoy).masVendidos.first().cantidad, 2);
+        QVERIFY(s.pendientesDeCobro().isEmpty());
+        const Operacion o = s.operaciones().first();
+        QCOMPARE(o.medioPago, QString("Transferencia"));
+        QCOMPARE(o.cliente, QString("Juana Pérez"));
+        QVERIFY(!o.faltaCobrar());
+        QVERIFY(!s.cobrarOperaciones({v.id}, "Efectivo").ok);       // dos veces no
+        QCOMPARE(s.operaciones().first().medioPago, QString("Transferencia"));
+    }
+
+    void cobrarVariasEsTodoONadaYAnularDevuelveElStock()
+    {
+        Stock s(":memory:");
+        const qint64 avena = s.crear(producto("Avena", 10, {{"", 100}})).id;
+        DatosVenta d;
+        d.pendiente = true;
+        d.cliente = "Juana";
+        const qint64 a = s.registrarOperacion(TipoOperacion::Venta, {{avena, 1, QString(), 100}}, d).id;
+        d.cliente = "Beto";
+        const qint64 b = s.registrarOperacion(TipoOperacion::Venta, {{avena, 3, QString(), 100}}, d).id;
+        const qint64 comun = s.registrarOperacion(TipoOperacion::Venta, {{avena, 1, QString(), 100}}, {"Efectivo", "JUANA", 0}).id;
+        QCOMPARE(s.clientes(), QStringList({"Beto", "JUANA"}));     // sin repetir por mayúsculas
+        QCOMPARE(s.pendientesDeCobro().size(), 2);
+        QCOMPARE(s.pendientesDeCobro().first().id, a);              // de la más vieja a la más nueva
+        QVERIFY(!s.cobrarOperaciones({a, comun}, "Efectivo").ok);   // una no estaba pendiente: no se cobra ninguna
+        QVERIFY(!s.cobrarOperaciones({}, "Efectivo").ok);
+        QVERIFY(!s.cobrarOperaciones({9999}, "Efectivo").ok);
+        QCOMPARE(s.pendientesDeCobro().size(), 2);
+
+        QVERIFY(s.anularOperacion(b).ok);                           // devolvió todo
+        QCOMPARE(s.obtener(avena)->cantidad, 8);
+        QCOMPARE(s.pendientesDeCobro().size(), 1);
+        QVERIFY(!s.cobrarOperaciones({b}, "Efectivo").ok);
+        QVERIFY(s.cobrarOperaciones({a}, "Efectivo").ok);
+        const QDate hoy = QDate::currentDate();
+        QCOMPARE(s.reporte(hoy, hoy).ventas, 200.0);
+        QVERIFY(s.anularOperacion(a).ok);                           // cobrada y después devuelta
+        QCOMPARE(s.reporte(hoy, hoy).ventas, 100.0);
+        QCOMPARE(s.obtener(avena)->cantidad, 9);
+        // Una compra nunca queda pendiente
+        QVERIFY(s.registrarOperacion(TipoOperacion::Compra, {{avena, 1, QString(), 0}}, d).ok);
+        QVERIFY(s.pendientesDeCobro().isEmpty());
+    }
+
     void columnasNuevasSinCambiarElEsquema()
     {
         // La 2.9.x tiene que poder seguir abriendo la base: el número de esquema no cambia

@@ -149,6 +149,16 @@
        </property>
       </widget>
      </item>
+     <item>
+      <widget class="QCheckBox" name="checkPendiente">
+       <property name="text">
+        <string>Queda pendiente de cobro</string>
+       </property>
+       <property name="toolTip">
+        <string>Se lleva los productos y paga después: baja el stock, pero no suma hasta que la cobres en «Pendientes»</string>
+       </property>
+      </widget>
+     </item>
     </layout>
    </item>
    <item>

@@ -413,6 +413,8 @@ void Stock::asegurarColumnasOperaciones()
         {QStringLiteral("cliente"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
         {QStringLiteral("descuento"), QStringLiteral("REAL NOT NULL DEFAULT 0")},
         {QStringLiteral("recargo"), QStringLiteral("REAL NOT NULL DEFAULT 0")},      // 2.11.0, igual que las de arriba
+        {QStringLiteral("pendiente"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")}, // 2.14.0: se cobra después
+        {QStringLiteral("cobrada"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},     // 2.14.0: cuándo se cobró
     };
     bool falta = false;
     for (const auto& n : nuevas) if (!cols.contains(n.first)) falta = true;
@@ -420,6 +422,15 @@ void Stock::asegurarColumnasOperaciones()
     Transaccion t(db_);
     for (const auto& [nombre, definicion] : nuevas)
         if (!cols.contains(nombre)) consulta(db_, QStringLiteral("ALTER TABLE operaciones ADD COLUMN %1 %2").arg(nombre, definicion));
+    // Si el otro equipo se actualizó antes, acá pudieron llegar ventas pendientes que se guardaron como comunes. Se
+    // vuelven a mandar las que podrían serlo (con cliente y desde que existe la 2.14.0): el otro ve que les falta
+    // «pend» y las devuelve completas (ver aplicarCambios). Las que eran comunes quedan igual en los dos
+    if (!cols.contains(QStringLiteral("pendiente"))) {
+        QList<qint64> ids;
+        QSqlQuery q = consulta(db_, "SELECT id FROM operaciones WHERE tipo = 'venta' AND cliente != '' AND fecha >= '2026-12-22' ORDER BY id");
+        while (q.next()) ids << q.value(0).toLongLong();
+        for (qint64 id : ids) consulta(db_, "UPDATE operaciones SET cambio = ? WHERE id = ?", {siguienteCambio(), id});
+    }
     t.confirmar();
 }
 

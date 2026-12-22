@@ -45,6 +45,7 @@ sealed class Pantalla {
     class Operacion(venta: Boolean) : Pantalla() { val estado = EstadoOperacion(venta) }
     data object Sincronizacion : Pantalla()
     class Historial : Pantalla() { val estado = EstadoHistorial() }
+    object Pendientes : Pantalla()
     class Reportes(verAvisos: Boolean) : Pantalla() { val estado = EstadoReportes(verAvisos) }
     data object Apps : Pantalla()
 }
@@ -122,6 +123,7 @@ private fun Gestor(c: Controlador, oscuro: Boolean) {
             "venta" -> apilar(Pantalla.Operacion(true))
             "compra" -> apilar(Pantalla.Operacion(false))
             "historial" -> apilar(Pantalla.Historial())
+            "pendientes" -> apilar(Pantalla.Pendientes)
             "reportes" -> apilar(Pantalla.Reportes(false))
             "avisos" -> apilar(Pantalla.Reportes(true))
             "exportar" -> elegirExportar.launch(c.nombreExportacion())
@@ -149,6 +151,7 @@ private fun Gestor(c: Controlador, oscuro: Boolean) {
                         Triple("Columnas de la tabla", "columnas", Icons.Filled.ViewColumn),
                         Triple("Registrar una venta", "venta", Icons.Filled.PointOfSale),
                         Triple("Registrar una compra", "compra", Icons.Filled.AddShoppingCart),
+                        Triple("Pendientes de cobro", "pendientes", Icons.Filled.Payments),
                         Triple("Historial de ventas y compras", "historial", Icons.AutoMirrored.Filled.ReceiptLong),
                         Triple("Reportes y avisos", "reportes", Icons.Filled.BarChart),
                         Triple("Exportar CSV", "exportar", Icons.Filled.TableView),
@@ -189,6 +192,7 @@ private fun Gestor(c: Controlador, oscuro: Boolean) {
                     alCrear = { codigo -> apilar(Pantalla.Editor(0, codigo)) })
                 Pantalla.Sincronizacion -> PantallaSincronizacion(c, alVolver = ::volver)
                 is Pantalla.Historial -> PantallaHistorial(c, p.estado, alVolver = ::volver)
+                Pantalla.Pendientes -> PantallaPendientes(c, alVolver = ::volver)
                 is Pantalla.Reportes -> PantallaReportes(c, p.estado, alVolver = ::volver,
                     alEditar = { id -> apilar(Pantalla.Editor(id)) })
                 Pantalla.Apps -> Pagina("Apps y actualizaciones", ::volver) {

@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>DialogoPendientes</class>
+ <widget class="QDialog" name="DialogoPendientes">
+  <property name="windowTitle">
+   <string>Ventas pendientes de cobro</string>
+  </property>
+  <property name="modal">
+   <bool>true</bool>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>820</width>
+    <height>480</height>
+   </size>
+  </property>
+  <layout class="QVBoxLayout" name="layoutPrincipal">
+   <item>
+    <widget class="QLabel" name="labelResumen">
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QTreeWidget" name="arbol">
+     <property name="alternatingRowColors">
+      <bool>true</bool>
+     </property>
+     <property name="uniformRowHeights">
+      <bool>true</bool>
+     </property>
+     <column>
+      <property name="text">
+       <string>Cliente</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
+       <string>Qué se llevó</string>
+      </property>
+     </column>
+     <column>
+      <property name="text">
+       <string>Debe</string>
+      </property>
+     </column>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="layoutPie">
+     <item>
+      <widget class="QPushButton" name="btnAnular">
+       <property name="text">
+        <string>Anular…</string>
+       </property>
+       <property name="toolTip">
+        <string>Para cuando devuelve los productos: vuelven al stock y ya no figura como deuda</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="espaciadorPie">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btnCobrar">
+       <property name="text">
+        <string>Cobrar…</string>
+       </property>
+       <property name="toolTip">
+        <string>Anota el pago: desde hoy la venta suma en los reportes</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QDialogButtonBox" name="buttonBox">
+       <property name="standardButtons">
+        <set>QDialogButtonBox::Close</set>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>buttonBox</sender>
+   <signal>rejected()</signal>
+   <receiver>DialogoPendientes</receiver>
+   <slot>reject()</slot>
+  </connection>
+ </connections>
+</ui>

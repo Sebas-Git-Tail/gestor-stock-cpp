@@ -76,6 +76,7 @@ data class DatosVenta(
     val descuentoEnPorcentaje: Boolean = false,
     val recargo: Double = 0.0,
     val recargoEnPorcentaje: Boolean = false,
+    val pendiente: Boolean = false,          // 2.14.0: se lleva los productos y paga después (hace falta el cliente)
 )
 
 /** Un descuento o recargo en pesos (a centavos). En porcentaje, sobre el subtotal. */
@@ -96,8 +97,12 @@ data class Operacion(
     val descuento: Double,
     val recargo: Double,
     val items: List<ItemOperacion>,
+    // 2.14.0: venta que se cobra después. Hasta cobrarla no suma en los reportes; después suma el día del cobro
+    val pendiente: Boolean = false,
+    val cobrada: String = "",
 ) {
     val estaAnulada get() = anulada.isNotEmpty()
+    val faltaCobrar get() = pendiente && cobrada.isEmpty() && !estaAnulada
 }
 
 data class FiltroOperaciones(
@@ -106,6 +111,7 @@ data class FiltroOperaciones(
     val hasta: LocalDate? = null,
     val conAnuladas: Boolean = true,
     val limite: Int = 500,
+    val soloSinCobrar: Boolean = false,      // las ventas pendientes de cobro
 )
 
 data class ProductoVendido(val nombre: String, val cantidad: Int, val importe: Double)

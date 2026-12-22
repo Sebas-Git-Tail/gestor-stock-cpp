@@ -3,6 +3,20 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.14.0 (22/12/2026)
+- Nuevo: vender y cobrar después. Al hacer la venta, marcá «Queda pendiente de cobro» y poné el cliente: los
+  productos bajan del stock en el momento, pero el importe no suma todavía.
+- Cuando te paguen, entrá a «Pendientes» (arriba en la PC, en el menú del celular): están agrupados por cliente, con
+  lo que debe cada uno. Tocá «Cobrar», elegí cómo te pagó y listo: suma en Reportes ese día.
+- Se puede cobrar todo lo de un cliente junto o una sola de sus ventas. Si devuelve los productos, «Anular» los
+  vuelve al stock. El precio que queda es el del día en que se los llevó.
+- Al escribir el cliente, aparecen los que ya usaste, para elegirlo sin volver a escribirlo.
+- Importante: actualizá la PC y el celular. Si uno queda con la versión anterior, ese cuenta las ventas pendientes
+  como si ya estuvieran cobradas (el stock queda bien en los dos) hasta que lo actualices y sincronices.
+- [Sebastián] Columnas pendiente y cobrada en operaciones (ALTER TABLE, esquema 4) y campos «pend» y «cob» en la
+  sincronización. Si se cobra en los dos lados antes de sincronizar, vale el primer cobro. Al actualizarse, cada
+  equipo vuelve a mandar una vez las ventas con cliente, para completar las pendientes que recibió con la versión vieja.
+
 ## 2.13.3 (22/12/2026)
 - La ventana de la venta vuelve al tamaño de siempre: en pantallas chicas tapaba casi todo. La columna «Producto»
   sigue siendo ancha, porque el lugar sale de achicar un poco las otras.

@@ -1,9 +1,10 @@
 // La PC del gestor (Stock + ServidorSinc reales) manejada por la entrada estándar, una orden por renglón:
 //   codigo | resumen | lista | cambios | pares | olvidar | salir
 //   crear {json producto} | actualizar {json producto} | eliminar id | fijar id n | ajustar id d
-//   operar venta|compra [{"id":..,"c":..,"pr":..,"p":..}] {json datos} | anular id
+//   operar venta|compra [{"id":..,"c":..,"pr":..,"p":..}] {json datos} | anular id | cobrar id medio
+//   reporte desde hasta
 //   columna nombre tipo | renombrar id nombre | quitarColumna id | moverColumna id pos
-// Respuestas: PUERTO n | CODIGO n | OK [id] | NO texto | RESUMEN json | LISTA json | CAMBIOS json | PARES n
+// Respuestas: PUERTO n | CODIGO n | OK [id] | NO texto | RESUMEN json | LISTA json | CAMBIOS json | PARES n | REPORTE ventas cantidad unidades
 //             EMPAREJADO nombre | SINCRONIZADO r e | FALLO texto
 #include "db.h"
 #include "sincronizacion.h"
@@ -50,7 +51,8 @@ QJsonArray resumen(Stock& s)
         l << QStringLiteral("op|%1|%2|%3|%4|%5|%6|%7|%8|%9").arg(o.tipo == TipoOperacion::Venta ? "venta" : "compra")
                  .arg(QString::number(o.total, 'f', 2)).arg(o.estaAnulada() ? 1 : 0).arg(o.medioPago, o.cliente)
                  .arg(QString::number(o.descuento, 'f', 2), QString::number(o.recargo, 'f', 2))
-                 .arg(o.fecha.left(10), items.join(','));
+                 .arg(o.fecha.left(10), items.join(','))
+             + QStringLiteral("|%1|%2").arg(o.pendiente ? 1 : 0).arg(o.cobrada);
     }
     l.sort();
     QJsonArray a;
@@ -140,6 +142,11 @@ int main(int argc, char* argv[])
         else if (c == u"fijar") responder(stock.fijarCantidad(p.value(0).toLongLong(), p.value(1).toInt()));
         else if (c == u"ajustar") responder(stock.ajustar(p.value(0).toLongLong(), p.value(1).toInt()));
         else if (c == u"anular") responder(stock.anularOperacion(p.value(0).toLongLong()));
+        else if (c == u"cobrar") responder(stock.cobrarOperaciones({p.value(0).toLongLong()}, resto.mid(p.value(0).size() + 1)));
+        else if (c == u"reporte") {
+            const Reporte r = stock.reporte(QDate::fromString(p.value(0), Qt::ISODate), QDate::fromString(p.value(1), Qt::ISODate));
+            decir(QStringLiteral("REPORTE %1 %2 %3").arg(QString::number(r.ventas, 'f', 2)).arg(r.cantidadVentas).arg(r.unidadesVendidas));
+        }
         else if (c == u"columna") {
             const QString tipo = p.value(0);
             responder(stock.agregarColumna(resto.mid(tipo.size() + 1), tipoColumnaDeTexto(tipo)));
@@ -161,6 +168,7 @@ int main(int argc, char* argv[])
             d.descuentoEnPorcentaje = o.value("descPct").toBool();
             d.recargo = o.value("rec").toDouble();
             d.recargoEnPorcentaje = o.value("recPct").toBool();
+            d.pendiente = o.value("pend").toBool();
             const ResultadoOperacion r = stock.registrarOperacion(p.value(0) == u"compra" ? TipoOperacion::Compra : TipoOperacion::Venta, lineas, d);
             decir(r.ok ? QStringLiteral("OK %1").arg(r.id) : "NO " + r.error);
         } else if (c == u"operaciones") {

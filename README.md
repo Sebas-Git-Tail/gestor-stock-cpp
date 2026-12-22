@@ -64,6 +64,7 @@ La hice para una dietética real, que vende el mismo producto en varios tamaños
 - **Buscador que perdona**: ignora mayúsculas y tildes (`azucar` encuentra `AZÚCAR`) y entiende precios: `4000`, `2000-5000`, `<3000`, `avena 1800`.
 - **Avisos** de stock bajo, vencidos y por vencer.
 - **Reportes**: ventas, compras y ganancia estimada por día, semana, mes, año o entre fechas; lo más vendido.
+- **Ventas pendientes de cobro**: el cliente se lleva los productos y paga después. Baja el stock en el momento y suma en los reportes el día que se cobra.
 - **Historial** de cada venta y compra, con devoluciones (se anulan sin borrar el registro).
 - **Códigos de barras**: lector USB en la PC y cámara en el celular.
 - **Importar desde Excel**, exportar a CSV, copiar y pegar renglones con planillas, copia de seguridad automática todos los días.
