@@ -3,6 +3,13 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.13.2 (22/12/2026)
+- En la venta, la columna «Producto» es el doble de ancha, para que los nombres largos se lean enteros, y ya no
+  está la de vencimiento.
+- Si el producto que vas a vender está vencido o por vencer, lo dice al lado del nombre, en color. En la compra,
+  la columna de vencimiento sigue como siempre.
+- Solo cambia la PC: el celular sigue igual (se pueden actualizar por separado).
+
 ## 2.13.1 (15/12/2026)
 - Las notas de cada producto se ven al dejar el mouse quieto sobre cualquier parte de su fila, no solo sobre el
   nombre. También en la venta, en la compra y en la lista del buscador.

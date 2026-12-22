@@ -1313,6 +1313,36 @@ private slots:
         }
     }
 
+    void laVentaNoTieneVencimientoPeroAvisaEnElNombre()
+    {
+        const auto conVencimiento = [this](int n, int dias) {
+            Producto p = *stock_->obtener(id(n));
+            p.vencimiento = QDate::currentDate().addDays(dias).toString(Qt::ISODate);
+            QVERIFY(stock_->actualizar(p).ok);
+        };
+        conVencimiento(0, -3);
+        conVencimiento(1, 2);
+        conVencimiento(2, 900);
+        const QList<qint64> ids{id(0), id(1), id(2), id(3)};
+        DialogoOperacion venta(TipoOperacion::Venta, stock_->listar(), ids);
+        auto* tabla = venta.findChild<QTableWidget*>("tablaLineas");
+        QVERIFY(tabla->isColumnHidden(2));
+        QCOMPARE(tabla->item(0, 0)->text(), QString("Producto 000 — ¡vencido!"));
+        QCOMPARE(tabla->item(1, 0)->text(),
+                 QString("Producto 001 — vence el %1").arg(QDate::currentDate().addDays(2).toString("dd/MM")));
+        QCOMPARE(tabla->item(2, 0)->text(), QString("Producto 002"));                // falta mucho: no se avisa
+        QCOMPARE(tabla->item(3, 0)->text(), QString("Producto 003"));                // sin vencimiento
+        QVERIFY(tabla->item(0, 0)->foreground().style() != Qt::NoBrush);             // y el color queda después de recalcular
+        QVERIFY(tabla->item(1, 0)->foreground().color() != tabla->item(0, 0)->foreground().color());
+        QVERIFY(tabla->item(2, 0)->foreground().style() == Qt::NoBrush);
+        QCOMPARE(venta.lineas().first().productoId, id(0));
+
+        DialogoOperacion compra(TipoOperacion::Compra, stock_->listar(), ids);       // en la compra sigue igual
+        auto* deCompra = compra.findChild<QTableWidget*>("tablaLineas");
+        QVERIFY(!deCompra->isColumnHidden(2));
+        QCOMPARE(deCompra->item(0, 0)->text(), QString("Producto 000"));
+    }
+
     void lasNotasSeVenEnTodaLaFila()
     {
         Producto p = *stock_->obtener(id(0));

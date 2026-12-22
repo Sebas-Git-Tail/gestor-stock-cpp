@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTimer>
@@ -21,6 +22,7 @@ enum Columna { ColProducto, ColStock, ColVence, ColPresentacion, ColPrecio, ColC
 constexpr int ROL_ID = Qt::UserRole;
 constexpr int ROL_COMPLETAR = Qt::UserRole + 1;    // texto contra el que busca el autocompletado
 constexpr int ROL_PRESENTACION = Qt::UserRole + 1; // en el combo de presentaciones: el texto real de la presentación
+constexpr int ROL_COLOR = Qt::UserRole + 1;        // en el nombre, al vender: el color del aviso de vencimiento
 }
 
 DialogoOperacion::DialogoOperacion(TipoOperacion tipo, const QList<Producto>& productos,
@@ -42,7 +44,13 @@ DialogoOperacion::DialogoOperacion(TipoOperacion tipo, const QList<Producto>& pr
     const int anchos[] = {330, 70, 110, 150, 130, 100, 130};
     for (int c = 0; c < 7; ++c) tabla->setColumnWidth(c, anchos[c]);
     tabla->horizontalHeader()->setSectionResizeMode(ColProducto, QHeaderView::Stretch);
-    if (!venta_) {
+    if (venta_) {
+        // Pedido de la tía (16/12): al vender no hace falta el vencimiento y el nombre del producto tiene que
+        // verse entero. Si está vencido o por vencer, se avisa al lado del nombre (ver agregarProducto).
+        tabla->setColumnHidden(ColVence, true);
+        const QScreen* pantalla = parent ? parent->screen() : screen();
+        resize(qMax(width(), qMin(1150, pantalla->availableGeometry().width() - 80)), height());
+    } else {
         // Compra: sin presentación, pero con el costo de cada uno (opcional: sirve para calcular la
         // ganancia en ☰ → Reportes)
         tabla->setColumnHidden(ColPresentacion, true);
@@ -182,10 +190,18 @@ void DialogoOperacion::agregarProducto(qint64 id)
         case EstadoVencimiento::Vencido:
             vence->setForeground(tema::color(tema::Estado::Error));
             vence->setToolTip(tr("¡Vencido!"));
+            if (venta_) {
+                nombre->setText(tr("%1 — ¡vencido!").arg(p.nombre));
+                nombre->setData(ROL_COLOR, tema::color(tema::Estado::Error));
+            }
             break;
         case EstadoVencimiento::PorVencer:
             vence->setForeground(tema::color(tema::Estado::Aviso));
             vence->setToolTip(tr("Vence pronto"));
+            if (venta_) {
+                nombre->setText(tr("%1 — vence el %2").arg(p.nombre, f.toString(QStringLiteral("dd/MM"))));
+                nombre->setData(ROL_COLOR, tema::color(tema::Estado::Aviso));
+            }
             break;
         default: break;
         }
@@ -279,7 +295,9 @@ void DialogoOperacion::recalcular()
         total += subtotal;
         ui->tablaLineas->item(f, ColSubtotal)->setText(venta_ || subtotal > 0 ? formatearPrecio(subtotal) : QString());
         const bool sinStock = cantidad <= 0;
-        nombre->setForeground(sinStock ? QBrush(tema::color(tema::Estado::Error)) : QBrush());
+        const QVariant aviso = nombre->data(ROL_COLOR);                  // vencido o por vencer
+        nombre->setForeground(sinStock ? QBrush(tema::color(tema::Estado::Error))
+                                       : aviso.isValid() ? QBrush(aviso.value<QColor>()) : QBrush());
         if (sinStock) todoBien = false;
     }
     total = std::round(total * 100.0) / 100.0;
@@ -401,7 +419,9 @@ void DialogoOperacion::accept()
     }
     QStringList sinStock;
     for (int f = 0; f < ui->tablaLineas->rowCount(); ++f) {
-        if (spinCantidad(f)->value() <= 0) sinStock << ui->tablaLineas->item(f, ColProducto)->text();
+        if (spinCantidad(f)->value() > 0) continue;
+        const qint64 id = ui->tablaLineas->item(f, ColProducto)->data(ROL_ID).toLongLong();
+        sinStock << productos_[posicion_.value(id)].nombre;       // el de la tabla puede tener el aviso de vencimiento
     }
     if (!sinStock.isEmpty()) {
         QMessageBox::warning(this, windowTitle(),
