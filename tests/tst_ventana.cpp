@@ -1340,6 +1340,10 @@ private slots:
 
         DialogoOperacion compra(TipoOperacion::Compra, stock_->listar(), ids);       // en la compra sigue igual
         auto* deCompra = compra.findChild<QTableWidget*>("tablaLineas");
+        QCOMPARE(venta.size(), compra.size());                                       // más lugar para el nombre, misma ventana
+        venta.show();
+        QTest::qWait(30);
+        QVERIFY2(tabla->columnWidth(0) >= 440, qPrintable(QString::number(tabla->columnWidth(0))));
         QVERIFY(!deCompra->isColumnHidden(2));
         QCOMPARE(deCompra->item(0, 0)->text(), QString("Producto 000"));
     }

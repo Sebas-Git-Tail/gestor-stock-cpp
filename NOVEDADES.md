@@ -3,6 +3,11 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.13.3 (22/12/2026)
+- La ventana de la venta vuelve al tamaño de siempre: en pantallas chicas tapaba casi todo. La columna «Producto»
+  sigue siendo ancha, porque el lugar sale de achicar un poco las otras.
+- Solo cambia la PC: el celular sigue igual (se pueden actualizar por separado).
+
 ## 2.13.2 (22/12/2026)
 - En la venta, la columna «Producto» es el doble de ancha, para que los nombres largos se lean enteros, y ya no
   está la de vencimiento.

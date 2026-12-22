@@ -11,7 +11,6 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QScreen>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTimer>
@@ -47,9 +46,11 @@ DialogoOperacion::DialogoOperacion(TipoOperacion tipo, const QList<Producto>& pr
     if (venta_) {
         // Pedido de la tía (16/12): al vender no hace falta el vencimiento y el nombre del producto tiene que
         // verse entero. Si está vencido o por vencer, se avisa delante del nombre (ver agregarProducto).
+        // El lugar sale de las otras columnas y no de agrandar la ventana: a 1150 le tapaba casi toda la
+        // pantalla (1366x768). Así, en 980 entra entero el 99 % de sus nombres.
         tabla->setColumnHidden(ColVence, true);
-        const QScreen* pantalla = parent ? parent->screen() : screen();
-        resize(qMax(width(), qMin(1150, pantalla->availableGeometry().width() - 80)), height());
+        for (const auto& [columna, ancho] : {std::pair{ColStock, 60}, {ColPresentacion, 120}, {ColPrecio, 115}, {ColCantidad, 85}, {ColSubtotal, 115}})
+            tabla->setColumnWidth(columna, ancho);
     } else {
         // Compra: sin presentación, pero con el costo de cada uno (opcional: sirve para calcular la
         // ganancia en ☰ → Reportes)
