@@ -100,9 +100,33 @@ data class Operacion(
     // 2.14.0: venta que se cobra después. Hasta cobrarla no suma en los reportes; después suma el día del cobro
     val pendiente: Boolean = false,
     val cobrada: String = "",
+    // 2.15.0: anulada porque al cobrarla se reemplazó por otras (ver Stock.cobrar): «dividida» si quedó una parte sin
+    // cobrar; si no, se cobró entera pero con recargo
+    val reemplazada: Boolean = false,
+    val dividida: Boolean = false,
 ) {
     val estaAnulada get() = anulada.isNotEmpty()
     val faltaCobrar get() = pendiente && cobrada.isEmpty() && !estaAnulada
+}
+
+/** Qué se cobra de una venta pendiente: los renglones elegidos (posición en Operacion.items; vacío = todos). */
+data class CobroVenta(val id: Long, val renglones: Set<Int> = emptySet())
+
+data class ParteVenta(val total: Double, val descuento: Double, val recargo: Double)
+
+/** Lo que corresponde a unos renglones de una venta: el descuento y el recargo que tenía se reparten en proporción. */
+fun parteDeVenta(o: Operacion, renglones: Set<Int>): ParteVenta {
+    if (renglones.isEmpty() || renglones.size >= o.items.size) return ParteVenta(o.total, o.descuento, o.recargo)
+    var subtotal = 0.0
+    var elegido = 0.0
+    o.items.forEachIndexed { i, it ->
+        val importe = it.cantidad * it.precioUnitario
+        subtotal += importe
+        if (i in renglones) elegido += importe
+    }
+    val descuento = if (subtotal > 0) aCentavos(o.descuento * elegido / subtotal) else 0.0
+    val recargo = if (subtotal > 0) aCentavos(o.recargo * elegido / subtotal) else 0.0
+    return ParteVenta(aCentavos(elegido - descuento + recargo), descuento, recargo)
 }
 
 data class FiltroOperaciones(

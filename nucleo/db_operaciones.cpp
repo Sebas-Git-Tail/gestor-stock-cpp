@@ -1,6 +1,7 @@
 // Ventas, compras, reportes y alertas (parte de la clase Stock; ver db.h)
 #include "db_interno.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -12,6 +13,32 @@
 #include <algorithm>
 
 using namespace dbi;
+
+// Al cobrar una parte (o con recargo) la venta U se anula y la reemplazan «div-U-<clave>-c» (lo cobrado) y
+// «div-U-<clave>-p» (lo que falta). La clave sale de qué se cobró: si en la PC y en el celular se cobra lo mismo antes
+// de sincronizar, las dos divisiones son la misma. Si se cobró distinto, ver resolverDivisiones.
+namespace {
+constexpr int LARGO_CLAVE = 8;
+constexpr int LARGO_FINAL = LARGO_CLAVE + 3;                 // «-<clave>-c»
+const QLatin1String PREFIJO_DIVISION("div-");
+
+QString claveDivision(const QList<int>& renglones, double recargo)
+{
+    QStringList partes;
+    for (int i : renglones) partes << QString::number(i);
+    const QString texto = partes.join(QLatin1Char(',')) + QLatin1Char('|') + QString::number(std::llround(recargo * 100.0));
+    return QString::fromLatin1(QCryptographicHash::hash(texto.toUtf8(), QCryptographicHash::Sha1).toHex().left(LARGO_CLAVE));
+}
+
+// De «div-U-<clave>-c»: U y la clave. Vacíos si la venta no salió de dividir otra
+struct Division { QString origen, clave; };
+Division divisionDe(const QString& uuid)
+{
+    if (!uuid.startsWith(PREFIJO_DIVISION) || uuid.size() <= PREFIJO_DIVISION.size() + LARGO_FINAL) return {};
+    const QString cuerpo = uuid.mid(PREFIJO_DIVISION.size());
+    return {cuerpo.left(cuerpo.size() - LARGO_FINAL), cuerpo.mid(cuerpo.size() - LARGO_FINAL + 1, LARGO_CLAVE)};
+}
+}
 
 // ====================================================================== ventas y compras
 
@@ -147,7 +174,17 @@ QList<Operacion> Stock::operaciones(const FiltroOperaciones& f) const
             o.cobrada = q.value(11).toString();
             lista.append(o);
         }
+        // Las que se reemplazaron al cobrarlas (ver cobrar): sus partes llevan el uuid de la original
+        QHash<QString, bool> reemplazadas;   // uuid de la original -> ¿quedó una parte sin cobrar?
+        QSqlQuery partes = consulta(db_, "SELECT uuid FROM operaciones WHERE uuid LIKE 'div-%'");
+        while (partes.next()) {
+            const QString uuid = partes.value(0).toString();
+            bool& dividida = reemplazadas[divisionDe(uuid).origen];
+            dividida = dividida || uuid.endsWith(QLatin1String("-p"));
+        }
         for (Operacion& o : lista) {
+            o.reemplazada = o.estaAnulada() && reemplazadas.contains(o.uuid);
+            o.dividida = o.reemplazada && reemplazadas.value(o.uuid);
             QSqlQuery i = consulta(db_,
                 "SELECT producto_id, nombre, presentacion, cantidad, precio_unitario, producto_uuid FROM operacion_items "
                 "WHERE operacion_id = ? ORDER BY id", {o.id});
@@ -168,45 +205,53 @@ Resultado Stock::anularOperacion(qint64 id)
 {
     try {
         Transaccion t(db_);
-        QSqlQuery q = consulta(db_, "SELECT uuid, tipo, anulada FROM operaciones WHERE id = ?", {id});
-        if (!q.next()) return {false, QStringLiteral("Esa venta o compra ya no existe."), id};
-        const QString uuidOperacion = q.value(0).toString();
-        const bool venta = q.value(1).toString() == QLatin1String("venta");
-        if (!q.value(2).toString().isEmpty())
-            return {false, venta ? QStringLiteral("Esa venta ya estaba anulada.") : QStringLiteral("Esa compra ya estaba anulada."), id};
-
-        struct Movido { QString uuid, nombre; qint64 cantidad = 0; };
-        QList<Movido> movidos;               // cuánto se movió de cada producto
-        QSqlQuery i = consulta(db_, "SELECT producto_uuid, MAX(nombre), SUM(cantidad) FROM operacion_items "
-                                    "WHERE operacion_id = ? AND producto_uuid != '' GROUP BY producto_uuid", {id});
-        while (i.next()) movidos.append({i.value(0).toString(), i.value(1).toString(), i.value(2).toLongLong()});
-
-        const QString ahoraTexto = QDateTime::currentDateTime().toString(Qt::ISODate);
-        for (const Movido& m : movidos) {
-            if (!venta) {                    // lo comprado ya se pudo haber vendido: el stock no puede quedar negativo
-                const bool existe = valor(db_, "SELECT COUNT(*) FROM productos WHERE uuid = ? AND borrado = 0", {m.uuid}).toInt() > 0;
-                const qint64 hay = sumaMovimientos(m.uuid);
-                if (existe && hay < m.cantidad)
-                    return {false, QStringLiteral("No se puede anular la compra: de «%1» quedan %2 y se habían comprado %3 (ya se vendió una parte). "
-                                                  "Si hace falta, corregí la cantidad a mano.").arg(m.nombre).arg(hay).arg(m.cantidad), id};
-            }
-            // uuid fijo (la venta/compra + el producto): si se anula en la PC y en el celular antes de sincronizar,
-            // al juntarse queda un solo ajuste y el stock se devuelve una sola vez
-            const QString uuidAjuste = QStringLiteral("anul-%1-%2").arg(uuidOperacion, m.uuid);
-            if (valor(db_, "SELECT id FROM ajustes_stock WHERE uuid = ?", {uuidAjuste}).isValid()) continue;
-            QSqlQuery a = consulta(db_, "INSERT INTO ajustes_stock (uuid, producto_uuid, delta, fecha, motivo) VALUES (?, ?, ?, ?, ?)",
-                                   {uuidAjuste, m.uuid, venta ? m.cantidad : -m.cantidad, ahoraTexto,
-                                    venta ? QStringLiteral("Anulación de venta") : QStringLiteral("Anulación de compra")});
-            marcar("ajustes_stock", a.lastInsertId().toLongLong());
-        }
-        consulta(db_, "UPDATE operaciones SET anulada = ? WHERE id = ?", {ahoraTexto, id});
-        marcar("operaciones", id);
-        for (const Movido& m : movidos) recalcularCantidad(m.uuid);
+        const QString error = anularSinConfirmar(id);
+        if (!error.isEmpty()) return {false, error, id};
         t.confirmar();
         return {true, QString(), id};
     } catch (const std::exception& e) {
         return {false, QString::fromUtf8(e.what()), id};
     }
+}
+
+QString Stock::anularSinConfirmar(qint64 id, QStringList* ajustes)
+{
+    QSqlQuery q = consulta(db_, "SELECT uuid, tipo, anulada FROM operaciones WHERE id = ?", {id});
+    if (!q.next()) return QStringLiteral("Esa venta o compra ya no existe.");
+    const QString uuidOperacion = q.value(0).toString();
+    const bool venta = q.value(1).toString() == QLatin1String("venta");
+    if (!q.value(2).toString().isEmpty())
+        return venta ? QStringLiteral("Esa venta ya estaba anulada.") : QStringLiteral("Esa compra ya estaba anulada.");
+
+    struct Movido { QString uuid, nombre; qint64 cantidad = 0; };
+    QList<Movido> movidos;               // cuánto se movió de cada producto
+    QSqlQuery i = consulta(db_, "SELECT producto_uuid, MAX(nombre), SUM(cantidad) FROM operacion_items "
+                                "WHERE operacion_id = ? AND producto_uuid != '' GROUP BY producto_uuid", {id});
+    while (i.next()) movidos.append({i.value(0).toString(), i.value(1).toString(), i.value(2).toLongLong()});
+
+    const QString ahoraTexto = QDateTime::currentDateTime().toString(Qt::ISODate);
+    for (const Movido& m : movidos) {
+        if (!venta) {                    // lo comprado ya se pudo haber vendido: el stock no puede quedar negativo
+            const bool existe = valor(db_, "SELECT COUNT(*) FROM productos WHERE uuid = ? AND borrado = 0", {m.uuid}).toInt() > 0;
+            const qint64 hay = sumaMovimientos(m.uuid);
+            if (existe && hay < m.cantidad)
+                return QStringLiteral("No se puede anular la compra: de «%1» quedan %2 y se habían comprado %3 (ya se vendió una parte). "
+                                      "Si hace falta, corregí la cantidad a mano.").arg(m.nombre).arg(hay).arg(m.cantidad);
+        }
+        // uuid fijo (la venta/compra + el producto): si se anula en la PC y en el celular antes de sincronizar,
+        // al juntarse queda un solo ajuste y el stock se devuelve una sola vez
+        const QString uuidAjuste = QStringLiteral("anul-%1-%2").arg(uuidOperacion, m.uuid);
+        if (ajustes) *ajustes << uuidAjuste;
+        if (valor(db_, "SELECT id FROM ajustes_stock WHERE uuid = ?", {uuidAjuste}).isValid()) continue;
+        QSqlQuery a = consulta(db_, "INSERT INTO ajustes_stock (uuid, producto_uuid, delta, fecha, motivo) VALUES (?, ?, ?, ?, ?)",
+                               {uuidAjuste, m.uuid, venta ? m.cantidad : -m.cantidad, ahoraTexto,
+                                venta ? QStringLiteral("Anulación de venta") : QStringLiteral("Anulación de compra")});
+        marcar("ajustes_stock", a.lastInsertId().toLongLong());
+    }
+    consulta(db_, "UPDATE operaciones SET anulada = ? WHERE id = ?", {ahoraTexto, id});
+    marcar("operaciones", id);
+    for (const Movido& m : movidos) recalcularCantidad(m.uuid);
+    return QString();
 }
 
 // ====================================================================== ventas pendientes de cobro
@@ -232,23 +277,124 @@ int Stock::cantidadSinCobrar() const
 
 Resultado Stock::cobrarOperaciones(const QList<qint64>& ids, const QString& medioPago)
 {
-    if (ids.isEmpty()) return {false, QStringLiteral("No hay ventas para cobrar."), 0};
+    QList<CobroVenta> cobros;
+    for (qint64 id : ids) cobros.append(CobroVenta{id, {}});
+    return cobrar(cobros, medioPago);
+}
+
+Resultado Stock::cobrar(const QList<CobroVenta>& cobros, const QString& medioPago, double recargo, bool recargoEnPorcentaje)
+{
+    if (cobros.isEmpty()) return {false, QStringLiteral("No hay ventas para cobrar."), 0};
+    if (recargo < 0) return {false, QStringLiteral("El recargo no puede ser negativo."), 0};
+    const QList<Operacion> pendientes = pendientesDeCobro();
     try {
         Transaccion t(db_);                  // si una no se puede cobrar, no se cobra ninguna
         const QString ahoraTexto = QDateTime::currentDateTime().toString(Qt::ISODate);
-        for (qint64 id : ids) {
-            QSqlQuery q = consulta(db_, "SELECT pendiente, cobrada, anulada FROM operaciones WHERE id = ?", {id});
-            if (!q.next()) return {false, QStringLiteral("Esa venta ya no existe."), id};
-            if (!q.value(2).toString().isEmpty()) return {false, QStringLiteral("Esa venta está anulada."), id};
-            if (q.value(0).toInt() == 0 || !q.value(1).toString().isEmpty())
-                return {false, QStringLiteral("Esa venta ya estaba cobrada."), id};
-            consulta(db_, "UPDATE operaciones SET cobrada = ?, medio_pago = ? WHERE id = ?", {ahoraTexto, texto(medioPago.simplified()), id});
-            marcar("operaciones", id);
+        const QString medio = texto(medioPago.simplified());
+
+        struct Parte { const Operacion* venta; QList<int> renglones; ParteVenta monto; };
+        QList<Parte> partes;
+        double total = 0;
+        QSet<qint64> vistas;
+        for (const CobroVenta& c : cobros) {
+            QSqlQuery q = consulta(db_, "SELECT pendiente, cobrada, anulada FROM operaciones WHERE id = ?", {c.id});
+            if (!q.next()) return {false, QStringLiteral("Esa venta ya no existe."), c.id};
+            if (!q.value(2).toString().isEmpty()) return {false, QStringLiteral("Esa venta está anulada."), c.id};
+            const Operacion* venta = nullptr;
+            for (const Operacion& o : pendientes) if (o.id == c.id) venta = &o;
+            if (!venta || vistas.contains(c.id)) return {false, QStringLiteral("Esa venta ya estaba cobrada."), c.id};
+            vistas.insert(c.id);
+            QList<int> renglones;            // en orden y sin repetir
+            for (int i = 0; i < venta->items.size(); ++i) if (c.renglones.isEmpty() || c.renglones.contains(i)) renglones << i;
+            for (int i : c.renglones)
+                if (i < 0 || i >= venta->items.size()) return {false, QStringLiteral("Ese producto no está en la venta."), c.id};
+            partes.append({venta, renglones, parteDeVenta(*venta, renglones)});
+            total = aCentavos(total + partes.last().monto.total);
+        }
+
+        // Un recargo en pesos se reparte entre las ventas según lo que se paga de cada una; el resto va a la última
+        const double recargoTotal = montoEnPesos(recargo, recargoEnPorcentaje, total);
+        double repartido = 0;
+        for (int n = 0; n < partes.size(); ++n) {
+            const Parte& p = partes.at(n);
+            const Operacion& o = *p.venta;
+            const double suRecargo = n == partes.size() - 1 ? aCentavos(recargoTotal - repartido)
+                                                            : (total > 0 ? aCentavos(recargoTotal * p.monto.total / total) : 0);
+            repartido = aCentavos(repartido + suRecargo);
+            const bool entera = p.renglones.size() == o.items.size();
+            if (entera && suRecargo <= 0) {
+                consulta(db_, "UPDATE operaciones SET cobrada = ?, medio_pago = ? WHERE id = ?", {ahoraTexto, medio, o.id});
+                marcar("operaciones", o.id);
+                continue;
+            }
+            const QString error = anularSinConfirmar(o.id);
+            if (!error.isEmpty()) return {false, error, o.id};
+            const QString base = PREFIJO_DIVISION + o.uuid + QLatin1Char('-') + claveDivision(p.renglones, suRecargo);
+            QSet<QString> tocados;
+            for (const bool cobrada : {true, false}) {
+                if (!cobrada && entera) continue;
+                const double descuento = cobrada ? p.monto.descuento : aCentavos(o.descuento - p.monto.descuento);
+                const double recargoParte = cobrada ? aCentavos(p.monto.recargo + suRecargo) : aCentavos(o.recargo - p.monto.recargo);
+                const double totalParte = cobrada ? aCentavos(p.monto.total + suRecargo) : aCentavos(o.total - p.monto.total);
+                QSqlQuery op = consulta(db_, "INSERT INTO operaciones (uuid, tipo, fecha, total, medio_pago, cliente, descuento, recargo, pendiente, cobrada) "
+                                             "VALUES (?, 'venta', ?, ?, ?, ?, ?, ?, 1, ?)",
+                                        {base + (cobrada ? QStringLiteral("-c") : QStringLiteral("-p")), o.fecha, totalParte,
+                                         cobrada ? medio : QStringLiteral(""), texto(o.cliente), descuento, recargoParte,
+                                         cobrada ? ahoraTexto : QStringLiteral("")});
+                const qint64 nueva = op.lastInsertId().toLongLong();
+                marcar("operaciones", nueva);
+                for (int i = 0; i < o.items.size(); ++i) {
+                    if (p.renglones.contains(i) != cobrada) continue;
+                    const ItemOperacion& it = o.items.at(i);
+                    consulta(db_, "INSERT INTO operacion_items (operacion_id, producto_id, producto_uuid, nombre, presentacion, cantidad, precio_unitario) "
+                                  "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             {nueva, it.productoId ? QVariant(it.productoId) : QVariant(QMetaType(QMetaType::LongLong)), texto(it.productoUuid),
+                              texto(it.nombre), texto(it.presentacion), it.cantidad, it.precioUnitario});
+                    if (!it.productoUuid.isEmpty()) tocados.insert(it.productoUuid);
+                }
+            }
+            for (const QString& u : tocados) recalcularCantidad(u);
         }
         t.confirmar();
-        return {true, QString(), ids.first()};
+        return {true, QString(), cobros.first().id};
     } catch (const std::exception& e) {
         return {false, QString::fromUtf8(e.what()), 0};
+    }
+}
+
+// Una misma venta dividida de dos formas distintas (en la PC y en el celular, sin sincronizar en el medio): los
+// productos quedarían vendidos dos veces. Vale una sola división, la de clave más chica (los dos equipos eligen la
+// misma), y las ventas de la otra, o las que salieron de dividirlas, se anulan. «divididas»: las que llegaron.
+void Stock::resolverDivisiones(const QStringList& divididas, ResultadoAplicar* r)
+{
+    QSet<QString> raices;
+    for (const QString& uuid : divididas) {
+        QString raiz = uuid;
+        for (Division d = divisionDe(raiz); !d.origen.isEmpty(); d = divisionDe(raiz)) raiz = d.origen;
+        if (raiz != uuid) raices.insert(raiz);
+    }
+    for (const QString& raiz : raices) {
+        struct Venta { qint64 id; QString uuid; bool anulada; };
+        QList<Venta> familia;
+        QHash<QString, QString> gana;        // de cada venta dividida, la clave de la división que vale
+        QSqlQuery q = consulta(db_, "SELECT id, uuid, anulada FROM operaciones WHERE uuid LIKE 'div-%' AND instr(uuid, ?) > 0", {raiz});
+        while (q.next()) {
+            familia.append({q.value(0).toLongLong(), q.value(1).toString(), !q.value(2).toString().isEmpty()});
+            const Division d = divisionDe(familia.last().uuid);
+            QString& clave = gana[d.origen];
+            if (clave.isEmpty() || d.clave < clave) clave = d.clave;
+        }
+        for (const Venta& v : familia) {
+            if (v.anulada) continue;
+            bool vale = true;
+            for (Division d = divisionDe(v.uuid); vale && !d.origen.isEmpty(); d = divisionDe(d.origen)) vale = gana.value(d.origen) == d.clave;
+            if (vale) continue;
+            QStringList ajustes;
+            const QString error = anularSinConfirmar(v.id, &ajustes);
+            if (!error.isEmpty()) throw ErrorBD(error.toStdString());
+            r->aceptadas.removeAll(v.uuid);  // quedó distinta de como llegó: hay que devolverla
+            r->ganadorasLocales << v.uuid << ajustes;
+        }
     }
 }
 

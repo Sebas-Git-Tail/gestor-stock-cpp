@@ -618,6 +618,117 @@ private slots:
         }
     }
 
+    // 2.15.0: cobrar por partes o con recargo
+    void divididaEnUnLadoLlegaIgualAlOtro()
+    {
+        for (const bool enLaPc : {true, false}) {
+            Escenario e;
+            e.pc.crear(producto("Avena", 10, {}, {{"", 100}}));
+            e.pc.crear(producto("Maní", 10, {}, {{"", 300}}));
+            QVERIFY(e.emparejar());
+            QVERIFY(e.pc.registrarOperacion(TipoOperacion::Venta, {{idDe(e.pc, "Avena"), 2, QString(), 100}, {idDe(e.pc, "Maní"), 1, QString(), 300}},
+                                            pendienteDe("Juana")).ok);
+            QVERIFY(e.sincronizar().ok);
+            Stock& cobra = enLaPc ? e.pc : e.cel;
+            QVERIFY(cobra.cobrar({{cobra.pendientesDeCobro().first().id, {1}}}, "Crédito", 10, true).ok);
+            QVERIFY(e.sincronizar().ok);
+            const QDate hoy = QDate::currentDate();
+            for (Stock* s : {&e.pc, &e.cel}) {
+                QCOMPARE(s->reporte(hoy, hoy).ventas, 330.0);
+                QCOMPARE(s->pendientesDeCobro().size(), 1);
+                QCOMPARE(s->pendientesDeCobro().first().total, 200.0);
+                QCOMPARE(porNombre(*s, "Avena").cantidad, 8);
+                QCOMPARE(porNombre(*s, "Maní").cantidad, 9);
+                QCOMPARE(s->operaciones().size(), 3);
+            }
+            QCOMPARE(e.sincronizar().recibidas, 0);
+        }
+    }
+
+    void divididaIgualEnLosDosLadosQuedaUnaSola()
+    {
+        Escenario e;
+        e.pc.crear(producto("Avena", 10, {}, {{"", 100}}));
+        e.pc.crear(producto("Maní", 10, {}, {{"", 300}}));
+        QVERIFY(e.emparejar());
+        QVERIFY(e.pc.registrarOperacion(TipoOperacion::Venta, {{idDe(e.pc, "Avena"), 2, QString(), 100}, {idDe(e.pc, "Maní"), 1, QString(), 300}},
+                                        pendienteDe("Juana")).ok);
+        QVERIFY(e.sincronizar().ok);
+        QVERIFY(e.pc.cobrar({{e.pc.pendientesDeCobro().first().id, {1}}}, "Transferencia").ok);
+        QTest::qWait(1100);
+        QVERIFY(e.cel.cobrar({{e.cel.pendientesDeCobro().first().id, {1}}}, "Efectivo").ok);
+        QVERIFY(e.sincronizar().ok);
+        const QDate hoy = QDate::currentDate();
+        for (Stock* s : {&e.pc, &e.cel}) {
+            QCOMPARE(s->operaciones().size(), 3);
+            QCOMPARE(s->reporte(hoy, hoy).ventas, 300.0);
+            QCOMPARE(s->pendientesDeCobro().size(), 1);
+            QCOMPARE(porNombre(*s, "Avena").cantidad, 8);
+            QCOMPARE(porNombre(*s, "Maní").cantidad, 9);
+            for (const Operacion& o : s->operaciones()) if (!o.cobrada.isEmpty()) QCOMPARE(o.medioPago, QString("Transferencia"));
+        }
+        QCOMPARE(e.sincronizar().recibidas, 0);
+    }
+
+    void divididaDistintoEnLosDosLadosNoDuplicaNada()
+    {
+        // En la PC se cobra el primer producto y en el celular el segundo (y ahí, además, se vuelve a dividir)
+        for (const bool alReves : {true, false}) {
+            Escenario e;
+            e.pc.crear(producto("Avena", 10, {}, {{"", 100}}));
+            e.pc.crear(producto("Maní", 10, {}, {{"", 300}}));
+            e.pc.crear(producto("Nuez", 10, {}, {{"", 50}}));
+            QVERIFY(e.emparejar());
+            QVERIFY(e.pc.registrarOperacion(TipoOperacion::Venta, {{idDe(e.pc, "Avena"), 2, QString(), 100}, {idDe(e.pc, "Maní"), 1, QString(), 300},
+                                                                   {idDe(e.pc, "Nuez"), 1, QString(), 50}}, pendienteDe("Juana")).ok);
+            QVERIFY(e.sincronizar().ok);
+            Stock& uno = alReves ? e.cel : e.pc;
+            Stock& otro = alReves ? e.pc : e.cel;
+            QVERIFY(uno.cobrar({{uno.pendientesDeCobro().first().id, {0}}}, "Efectivo").ok);
+            QVERIFY(otro.cobrar({{otro.pendientesDeCobro().first().id, {1}}}, "Efectivo").ok);
+            QVERIFY(otro.cobrar({{otro.pendientesDeCobro().first().id, {1}}}, "Efectivo").ok);
+            QVERIFY(e.sincronizar().ok);
+            QVERIFY(e.sincronizar().ok);
+            const QDate hoy = QDate::currentDate();
+            QStringList vigentes[2];
+            int n = 0;
+            for (Stock* s : {&e.pc, &e.cel}) {
+                QCOMPARE(porNombre(*s, "Avena").cantidad, 8);       // vendidos una sola vez
+                QCOMPARE(porNombre(*s, "Maní").cantidad, 9);
+                QCOMPARE(porNombre(*s, "Nuez").cantidad, 9);
+                double debe = 0;
+                for (const Operacion& o : s->pendientesDeCobro()) debe += o.total;
+                QCOMPARE(s->reporte(hoy, hoy).ventas + debe, 550.0);    // cobrado + lo que falta = lo que se llevó
+                for (const Operacion& o : s->operaciones()) if (!o.estaAnulada()) vigentes[n] << o.uuid;
+                vigentes[n++].sort();
+            }
+            QCOMPARE(vigentes[0], vigentes[1]);
+            QCOMPARE(e.sincronizar().recibidas, 0);
+        }
+    }
+
+    void divididaDeUnLadoYCobradaEnteraDelOtro()
+    {
+        Escenario e;
+        e.pc.crear(producto("Avena", 10, {}, {{"", 100}}));
+        e.pc.crear(producto("Maní", 10, {}, {{"", 300}}));
+        QVERIFY(e.emparejar());
+        QVERIFY(e.pc.registrarOperacion(TipoOperacion::Venta, {{idDe(e.pc, "Avena"), 2, QString(), 100}, {idDe(e.pc, "Maní"), 1, QString(), 300}},
+                                        pendienteDe("Juana")).ok);
+        QVERIFY(e.sincronizar().ok);
+        QVERIFY(e.pc.cobrar({{e.pc.pendientesDeCobro().first().id, {1}}}, "Efectivo").ok);
+        QVERIFY(e.cel.cobrarOperaciones({e.cel.pendientesDeCobro().first().id}, "Efectivo").ok);
+        QVERIFY(e.sincronizar().ok);
+        const QDate hoy = QDate::currentDate();
+        for (Stock* s : {&e.pc, &e.cel}) {                          // vale la división: lo que falta se puede volver a cobrar
+            QCOMPARE(s->reporte(hoy, hoy).ventas, 300.0);
+            QCOMPARE(s->pendientesDeCobro().size(), 1);
+            QCOMPARE(porNombre(*s, "Avena").cantidad, 8);
+            QCOMPARE(porNombre(*s, "Maní").cantidad, 9);
+        }
+        QCOMPARE(e.sincronizar().recibidas, 0);
+    }
+
     void alActualizarseSeCompletaUnaPendienteQueLlegoAntes()
     {
         // La versión vieja no entiende «pend»: la guarda como una venta común. Al actualizarse la vuelve a mandar y el

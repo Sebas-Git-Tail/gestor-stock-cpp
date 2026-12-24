@@ -1038,6 +1038,115 @@ private slots:
         QVERIFY(s.pendientesDeCobro().isEmpty());
     }
 
+    // 2.15.0: cobrar solo algunos productos
+    void cobrarUnProductoDivideLaVenta()
+    {
+        Stock s(":memory:");
+        const qint64 avena = s.crear(producto("Avena", 10, {{"", 100}})).id;
+        const qint64 mani = s.crear(producto("Maní", 10, {{"", 300}})).id;
+        const qint64 nuez = s.crear(producto("Nuez", 10, {{"", 50}})).id;
+        DatosVenta d;
+        d.pendiente = true;
+        d.cliente = "Juana";
+        d.descuento = 100;                                          // subtotal 600 (200 + 300 + 100): total 500
+        const qint64 v = s.registrarOperacion(TipoOperacion::Venta, {{avena, 2, "1 kg", 100}, {mani, 1, QString(), 300}, {nuez, 2, QString(), 50}}, d).id;
+        const Operacion original = s.pendientesDeCobro().first();
+        QCOMPARE(parteDeVenta(original, {1}).total, 250.0);         // 300 − la mitad del descuento
+        QVERIFY(!s.cobrar({{v, {3}}}, "Efectivo").ok);
+        QVERIFY(!s.cobrar({{v, {0}}, {v, {1}}}, "Efectivo").ok);    // la misma venta dos veces: nada
+        QVERIFY(!s.cobrar({{v, {0}}}, "Efectivo", -1).ok);
+        QCOMPARE(s.operaciones().size(), 1);
+
+        const Resultado r = s.cobrar({{v, {1}}}, " Transferencia ");
+        QVERIFY2(r.ok, qPrintable(r.error));
+        const QDate hoy = QDate::currentDate();
+        QCOMPARE(s.reporte(hoy, hoy).ventas, 250.0);
+        QCOMPARE(s.reporte(hoy, hoy).cantidadVentas, 1);
+        QCOMPARE(s.reporte(hoy, hoy).masVendidos.size(), 1);
+        QCOMPARE(s.reporte(hoy, hoy).masVendidos.first().nombre, QString("Maní"));
+        QCOMPARE(s.obtener(avena)->cantidad, 8);                    // el stock no se mueve
+        QCOMPARE(s.obtener(mani)->cantidad, 9);
+        QCOMPARE(s.obtener(nuez)->cantidad, 8);
+        QCOMPARE(s.pendientesDeCobro().size(), 1);
+        Operacion resto = s.pendientesDeCobro().first();
+        QCOMPARE(resto.total, 250.0);
+        QCOMPARE(resto.descuento, 50.0);
+        QCOMPARE(resto.fecha, original.fecha);
+        QCOMPARE(resto.cliente, QString("Juana"));
+        QCOMPARE(resto.items.size(), 2);
+        QCOMPARE(resto.items.first().presentacion, QString("1 kg"));
+        for (const Operacion& o : s.operaciones()) {
+            QCOMPARE(o.reemplazada, o.id == v);
+            QCOMPARE(o.dividida, o.id == v);
+            QCOMPARE(o.estaAnulada(), o.id == v);
+            if (!o.cobrada.isEmpty()) QCOMPARE(o.medioPago, QString("Transferencia"));
+        }
+
+        // Se vuelve a dividir lo que quedaba, y al final se cobra el resto
+        QVERIFY(s.cobrar({{resto.id, {0}}}, "Efectivo").ok);
+        resto = s.pendientesDeCobro().first();
+        QCOMPARE(resto.items.size(), 1);
+        QCOMPARE(resto.items.first().nombre, QString("Nuez"));
+        QVERIFY(s.cobrarOperaciones({resto.id}, "Efectivo").ok);
+        QVERIFY(s.pendientesDeCobro().isEmpty());
+        QCOMPARE(s.reporte(hoy, hoy).ventas, 500.0);                // lo mismo que debía, ni un centavo de más
+        QCOMPARE(s.obtener(avena)->cantidad, 8);
+        QCOMPARE(s.obtener(nuez)->cantidad, 8);
+    }
+
+    void losCentavosDeLasPartesSumanElTotal()
+    {
+        Stock s(":memory:");
+        const qint64 avena = s.crear(producto("Avena", 30, {{"", 1}})).id;
+        DatosVenta d;
+        d.pendiente = true;
+        d.cliente = "Juana";
+        d.descuento = 10;
+        d.recargo = 1;
+        const qint64 v = s.registrarOperacion(TipoOperacion::Venta, {{avena, 1, "a", 33.33}, {avena, 1, "b", 33.33}, {avena, 1, "c", 33.35}}, d).id;
+        const double debia = s.pendientesDeCobro().first().total;
+        QVERIFY(s.cobrar({{v, {0, 2}}}, "Efectivo").ok);
+        QCOMPARE(s.obtener(avena)->cantidad, 27);
+        double suma = 0;
+        for (const Operacion& o : s.operaciones()) if (!o.estaAnulada()) {
+            suma += o.total;
+            double items = 0;
+            for (const ItemOperacion& i : o.items) items += i.cantidad * i.precioUnitario;
+            QVERIFY(std::abs(items - o.descuento + o.recargo - o.total) < 0.005);
+        }
+        QVERIFY(std::abs(suma - debia) < 0.005);
+    }
+
+    // 2.15.0: recargo al cobrar (paga con tarjeta)
+    void recargoAlCobrar()
+    {
+        Stock s(":memory:");
+        const qint64 avena = s.crear(producto("Avena", 20, {{"", 100}})).id;
+        DatosVenta d;
+        d.pendiente = true;
+        d.cliente = "Juana";
+        const qint64 a = s.registrarOperacion(TipoOperacion::Venta, {{avena, 1, QString(), 100}}, d).id;
+        const qint64 b = s.registrarOperacion(TipoOperacion::Venta, {{avena, 2, QString(), 100}}, d).id;
+        const QDate hoy = QDate::currentDate();
+        QVERIFY(s.cobrar({{a, {}}, {b, {}}}, "Crédito", 10, false).ok);     // $ 10 entre las dos: 3,33 y 6,67
+        QCOMPARE(s.reporte(hoy, hoy).ventas, 310.0);
+        QCOMPARE(s.reporte(hoy, hoy).cantidadVentas, 2);
+        QVERIFY(s.pendientesDeCobro().isEmpty());
+        QCOMPARE(s.obtener(avena)->cantidad, 17);
+        for (const Operacion& o : s.operaciones()) {
+            if (o.estaAnulada()) { QVERIFY(o.reemplazada && !o.dividida); continue; }
+            QCOMPARE(o.medioPago, QString("Crédito"));
+            QCOMPARE(o.recargo, o.items.first().cantidad == 1 ? 3.33 : 6.67);
+        }
+        // En porcentaje y sobre un solo producto
+        const qint64 c = s.registrarOperacion(TipoOperacion::Venta, {{avena, 1, QString(), 100}, {avena, 3, QString(), 100}}, d).id;
+        QVERIFY(s.cobrar({{c, {0}}}, "Crédito", 15, true).ok);
+        QCOMPARE(s.reporte(hoy, hoy).ventas, 425.0);
+        QCOMPARE(s.pendientesDeCobro().first().total, 300.0);
+        QCOMPARE(s.pendientesDeCobro().first().recargo, 0.0);
+        QCOMPARE(s.obtener(avena)->cantidad, 13);
+    }
+
     void columnasNuevasSinCambiarElEsquema()
     {
         // La 2.9.x tiene que poder seguir abriendo la base: el número de esquema no cambia

@@ -1,7 +1,7 @@
 // La PC del gestor (Stock + ServidorSinc reales) manejada por la entrada estándar, una orden por renglón:
 //   codigo | resumen | lista | cambios | pares | olvidar | salir
 //   crear {json producto} | actualizar {json producto} | eliminar id | fijar id n | ajustar id d
-//   operar venta|compra [{"id":..,"c":..,"pr":..,"p":..}] {json datos} | anular id | cobrar id medio
+//   operar venta|compra [{"id":..,"c":..,"pr":..,"p":..}] {json datos} | anular id | cobrar id medio | cobrarparte id 0,2 recargo medio
 //   reporte desde hasta
 //   columna nombre tipo | renombrar id nombre | quitarColumna id | moverColumna id pos
 // Respuestas: PUERTO n | CODIGO n | OK [id] | NO texto | RESUMEN json | LISTA json | CAMBIOS json | PARES n | REPORTE ventas cantidad unidades
@@ -142,6 +142,11 @@ int main(int argc, char* argv[])
         else if (c == u"fijar") responder(stock.fijarCantidad(p.value(0).toLongLong(), p.value(1).toInt()));
         else if (c == u"ajustar") responder(stock.ajustar(p.value(0).toLongLong(), p.value(1).toInt()));
         else if (c == u"anular") responder(stock.anularOperacion(p.value(0).toLongLong()));
+        else if (c == u"cobrarparte") {              // id renglones(0,2) recargo% medio
+            QList<int> renglones;
+            for (const QString& i : p.value(1).split(u',')) renglones << i.toInt();
+            responder(stock.cobrar({{p.value(0).toLongLong(), renglones}}, p.mid(3).join(u' '), p.value(2).toDouble(), true));
+        }
         else if (c == u"cobrar") responder(stock.cobrarOperaciones({p.value(0).toLongLong()}, resto.mid(p.value(0).size() + 1)));
         else if (c == u"reporte") {
             const Reporte r = stock.reporte(QDate::fromString(p.value(0), Qt::ISODate), QDate::fromString(p.value(1), Qt::ISODate));

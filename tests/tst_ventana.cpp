@@ -1427,6 +1427,78 @@ private slots:
         QVERIFY(despues.textoResumen().startsWith("2 ventas por"));
     }
 
+    // 2.15.0: ver cada producto, cobrar uno solo y sumar un recargo
+    void pendientesSeCobraUnSoloProductoConRecargo()
+    {
+        const auto fiar = [this](const QList<LineaOperacion>& lineas, const QString& cliente) {
+            DatosVenta d;
+            d.pendiente = true;
+            d.cliente = cliente;
+            QVERIFY(stock_->registrarOperacion(TipoOperacion::Venta, lineas, d).ok);
+        };
+        fiar({{id(0), 2, "500 g", 1000}, {id(1), 1, QString(), 3000}, {id(2), 1, QString(), 500}}, "Juana");
+        fiar({{id(1), 1, QString(), 3000}}, "Beto");
+        DialogoPendientes d(*stock_);
+        QTreeWidgetItem* venta = d.arbol()->topLevelItem(1)->child(0);
+        QCOMPARE(venta->childCount(), 3);                                            // un renglón por producto, a la vista
+        QVERIFY(venta->isExpanded());
+        QVERIFY(venta->child(0)->text(1).contains("500 g") && venta->child(0)->text(1).contains("2 × " + formatearPrecio(1000)));
+        QCOMPARE(venta->child(1)->text(2), formatearPrecio(3000));
+
+        auto* cobrar = d.findChild<QPushButton*>("btnCobrar");
+        auto* anular = d.findChild<QPushButton*>("btnAnular");
+        d.elegir(1, 0, 1);
+        QCOMPARE(cobrar->text(), QString("Cobrar solo este producto…"));
+        QVERIFY(cobrar->isEnabled() && !anular->isEnabled());                        // anular es para toda la venta
+        d.arbol()->topLevelItem(0)->child(0)->child(0)->setSelected(true);           // de dos clientes a la vez, no
+        QVERIFY(!cobrar->isEnabled());
+        d.elegir(0, 0, 0);                                                           // el único que llevó: es la venta entera
+        QVERIFY(cobrar->isEnabled() && anular->isEnabled());
+        // Con el cliente elegido (así queda después de cobrar), sumar productos con Ctrl cobra solo esos
+        d.elegir(1);
+        venta->child(0)->setSelected(true);
+        QCOMPARE(cobrar->text(), QString("Cobrar solo este producto…"));
+        venta->child(2)->setSelected(true);
+        QCOMPARE(cobrar->text(), QString("Cobrar lo elegido…"));
+        QVERIFY(!anular->isEnabled());
+
+        QString pregunta, total;
+        double recargo = 10;
+        Conductor c([&](QWidget* v) {
+            if (v->objectName() != "dialogoCobrar") return;
+            pregunta = v->findChild<QLabel*>()->text();
+            auto* tipo = v->findChild<QComboBox*>("comboTipoRecargoCobro");
+            auto* spin = v->findChild<QDoubleSpinBox*>("spinRecargoCobro");
+            spin->setValue(99);
+            tipo->setCurrentIndex(1);
+            QCOMPARE(spin->value(), 0.0);                                            // al cambiar de % a pesos se vacía
+            tipo->setCurrentIndex(0);
+            spin->setValue(recargo);
+            total = v->findChild<QLabel*>("labelTotalCobro")->text();
+            v->findChild<QComboBox*>("comboMedioCobro")->setCurrentText("Crédito");
+            v->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        d.elegir(1, 0, 1);
+        d.cobrarElegidas();
+        QVERIFY2(pregunta.contains("El resto queda pendiente"), qPrintable(pregunta));
+        QVERIFY2(total.contains(formatearPrecio(3300)), qPrintable(total));
+        const QDate hoy = QDate::currentDate();
+        QCOMPARE(stock_->reporte(hoy, hoy).ventas, 3300.0);
+        QCOMPARE(d.arbol()->topLevelItem(1)->child(0)->childCount(), 2);             // quedan los otros dos
+        QCOMPARE(d.arbol()->topLevelItem(1)->text(2), formatearPrecio(2500));
+
+        DialogoHistorial h(*stock_);
+        QStringList estados;
+        for (int i = 0; i < h.arbol()->topLevelItemCount(); ++i) estados << h.arbol()->topLevelItem(i)->text(5);
+        QCOMPARE(estados.filter("Dividida al cobrar").size(), 1);
+        QVERIFY(!h.textoResumen().contains("anulada"));                              // no fue una devolución
+        recargo = 0;
+        d.elegir(1);
+        d.cobrarElegidas();
+        QCOMPARE(stock_->reporte(hoy, hoy).ventas, 5800.0);
+        QCOMPARE(d.arbol()->topLevelItemCount(), 1);
+    }
+
     void laVentaNoTieneVencimientoPeroAvisaEnElNombre()
     {
         const auto conVencimiento = [this](int n, int dias) {

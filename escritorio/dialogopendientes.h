@@ -1,7 +1,7 @@
 #pragma once
 // Ventas pendientes de cobro (botón «Pendientes»): los productos ya salieron del stock y falta que los paguen.
-// Agrupadas por cliente, con lo que debe cada uno. «Cobrar…» cobra todo lo del cliente o solo la venta elegida; ahí
-// empiezan a sumar en los reportes. «Anular…» es para cuando devuelven todo. La pantalla está en dialogo_pendientes.ui.
+// Agrupadas por cliente, con lo que debe cada uno y cada producto que llevó. «Cobrar…» cobra todo lo del cliente, una
+// venta o los productos elegidos, con un recargo opcional; ahí empiezan a sumar en los reportes. «Anular…» es para cuando devuelven todo. La pantalla está en dialogo_pendientes.ui.
 #include "modelos.h"
 #include <QDialog>
 
@@ -21,17 +21,17 @@ public:
 
     // Para las pruebas
     QTreeWidget* arbol() const;
-    void elegir(int cliente, int venta = -1);            // venta -1 = el cliente entero
+    void elegir(int cliente, int venta = -1, int producto = -1);   // venta -1 = el cliente entero; producto -1 = toda la venta
     QString textoResumen() const;
 
 public slots:
-    void cobrarElegidas();                               // pregunta el medio de pago
+    void cobrarElegidas();                               // pregunta el medio de pago y el recargo
     void anularElegida();                                // pregunta antes
 
 private:
     void cargar();
     void actualizarBotones();
-    QList<qint64> idsElegidos() const;                   // la venta elegida o todas las del cliente
+    QList<CobroVenta> elegidas() const;                  // vacía también si se eligieron cosas de dos clientes
     const Operacion* operacion(qint64 id) const;
 
     Ui::DialogoPendientes* ui;

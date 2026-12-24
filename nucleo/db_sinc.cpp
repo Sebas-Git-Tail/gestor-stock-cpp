@@ -334,6 +334,13 @@ ResultadoAplicar Stock::aplicarCambios(const QJsonArray& filas)
             }
         }
         for (const QString& u : tocados) recalcularCantidad(u);
+        // Después de tener todo: puede haber llegado otra división de una venta que acá también se dividió
+        QStringList divididas;
+        for (const QJsonValue& v : filas) {
+            const QString uuid = v.toObject().value(QLatin1String("u")).toString();
+            if (uuid.startsWith(QLatin1String("div-"))) divididas << uuid;
+        }
+        resolverDivisiones(divididas, &r);
         t.confirmar();
     } catch (const std::exception& e) {
         r = ResultadoAplicar{};

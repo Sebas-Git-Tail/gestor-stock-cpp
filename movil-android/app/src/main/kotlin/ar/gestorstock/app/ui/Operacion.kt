@@ -285,7 +285,7 @@ internal fun MedioDePago(valor: String, alCambiar: (String) -> Unit, modifier: M
 
 /** Descuento o recargo: el número y si va en pesos o en %. */
 @Composable
-private fun Ajuste(nombre: String, valor: String, porcentaje: Boolean, modifier: Modifier,
+internal fun Ajuste(nombre: String, valor: String, porcentaje: Boolean, modifier: Modifier,
                    alCambiar: (String) -> Unit, alElegir: (Boolean) -> Unit) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         CampoTexto(valor, alCambiar, Modifier.weight(1f), ayuda = nombre, teclado = KeyboardType.Decimal)

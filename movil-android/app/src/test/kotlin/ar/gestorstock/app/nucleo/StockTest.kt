@@ -642,6 +642,65 @@ class StockTest {
         assertEquals(200.0, s.reporte(hoy, hoy).ventas, 0.0)
     }
 
+    // 2.15.0: cobrar solo algunos productos
+    @Test fun cobrarUnProductoDivideLaVenta() {
+        val s = stockEnMemoria()
+        val avena = s.crear(producto("Avena", 10, listOf(pr("", 100.0)))).id
+        val mani = s.crear(producto("Maní", 10, listOf(pr("", 300.0)))).id
+        val nuez = s.crear(producto("Nuez", 10, listOf(pr("", 50.0)))).id
+        val v = s.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(avena, 2, "1 kg", 100.0), LineaOperacion(mani, 1, "", 300.0),
+            LineaOperacion(nuez, 2, "", 50.0)), DatosVenta(cliente = "Juana", descuento = 100.0, pendiente = true)).id
+        val original = s.pendientesDeCobro().single()
+        assertEquals(250.0, parteDeVenta(original, setOf(1)).total, 0.0)
+        assertFalse(s.cobrar(listOf(CobroVenta(v, setOf(3))), "Efectivo").ok)
+        assertFalse(s.cobrar(listOf(CobroVenta(v, setOf(0)), CobroVenta(v, setOf(1))), "Efectivo").ok)
+        assertFalse(s.cobrar(listOf(CobroVenta(v, setOf(0))), "Efectivo", -1.0).ok)
+        assertEquals(1, s.operaciones().size)
+
+        val r = s.cobrar(listOf(CobroVenta(v, setOf(1))), " Transferencia ")
+        assertTrue(r.error, r.ok)
+        assertEquals(250.0, s.reporte(hoy, hoy).ventas, 0.0)
+        assertEquals("Maní", s.reporte(hoy, hoy).masVendidos.single().nombre)
+        assertEquals(listOf(8, 9, 8), listOf(avena, mani, nuez).map { s.obtener(it)!!.cantidad })
+        var resto = s.pendientesDeCobro().single()
+        assertEquals(250.0, resto.total, 0.0)
+        assertEquals(50.0, resto.descuento, 0.0)
+        assertEquals(original.fecha, resto.fecha)
+        assertEquals("Juana", resto.cliente)
+        assertEquals(listOf("1 kg", ""), resto.items.map { it.presentacion })
+        for (o in s.operaciones()) {
+            assertEquals(o.id == v, o.dividida && o.reemplazada && o.estaAnulada)
+            if (o.cobrada.isNotEmpty()) assertEquals("Transferencia", o.medioPago)
+        }
+        assertTrue(s.cobrar(listOf(CobroVenta(resto.id, setOf(0))), "Efectivo").ok)      // se vuelve a dividir lo que quedaba
+        resto = s.pendientesDeCobro().single()
+        assertEquals("Nuez", resto.items.single().nombre)
+        assertTrue(s.cobrarOperaciones(listOf(resto.id), "Efectivo").ok)
+        assertEquals(500.0, s.reporte(hoy, hoy).ventas, 0.0)
+        assertEquals(listOf(8, 9, 8), listOf(avena, mani, nuez).map { s.obtener(it)!!.cantidad })
+    }
+
+    @Test fun recargoAlCobrar() {
+        val s = stockEnMemoria()
+        val avena = s.crear(producto("Avena", 20, listOf(pr("", 100.0)))).id
+        fun fiar(vararg n: Int) = s.registrarOperacion(TipoOperacion.Venta, n.map { LineaOperacion(avena, it, "", 100.0) },
+            DatosVenta(cliente = "Juana", pendiente = true)).id
+        val a = fiar(1)
+        val b = fiar(2)
+        assertTrue(s.cobrar(listOf(CobroVenta(a), CobroVenta(b)), "Crédito", 10.0).ok)       // $ 10 entre las dos: 3,33 y 6,67
+        assertEquals(310.0, s.reporte(hoy, hoy).ventas, 0.001)
+        assertEquals(17, s.obtener(avena)!!.cantidad)
+        for (o in s.operaciones()) {
+            if (o.estaAnulada) { assertTrue(o.reemplazada && !o.dividida); continue }
+            assertEquals("Crédito", o.medioPago)
+            assertEquals(if (o.items.single().cantidad == 1) 3.33 else 6.67, o.recargo, 0.0)
+        }
+        assertTrue(s.cobrar(listOf(CobroVenta(fiar(1, 3), setOf(0))), "Crédito", 15.0, true).ok)
+        assertEquals(425.0, s.reporte(hoy, hoy).ventas, 0.001)
+        assertEquals(300.0, s.pendientesDeCobro().single().total, 0.0)
+        assertEquals(13, s.obtener(avena)!!.cantidad)
+    }
+
     @Test fun ventaConMedioDePagoClienteYDescuento() {
         val s = stockEnMemoria()
         val avena = s.crear(producto("Avena", 10, listOf(pr("", 1000.0)))).id

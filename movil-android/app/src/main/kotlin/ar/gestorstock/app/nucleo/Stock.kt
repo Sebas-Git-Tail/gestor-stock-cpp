@@ -15,6 +15,7 @@ import com.sebastian.comun.sinc.ResultadoAplicar
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -111,6 +112,19 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
 
         private fun ahora() = System.currentTimeMillis()
         private fun uuidNuevo() = UUID.randomUUID().toString()
+
+        // De «div-U-<clave>-c»: U y la clave (ver cobrar). null si la venta no salió de dividir otra
+        private class Division(val origen: String, val clave: String)
+        private const val LARGO_CLAVE = 8
+        private const val LARGO_FINAL = LARGO_CLAVE + 3           // «-<clave>-c»
+        private fun divisionDe(uuid: String): Division? {
+            if (!uuid.startsWith("div-") || uuid.length <= 4 + LARGO_FINAL) return null
+            return Division(uuid.substring(4, uuid.length - LARGO_FINAL), uuid.substring(uuid.length - LARGO_FINAL + 1, uuid.length - 2))
+        }
+        private fun claveDivision(renglones: List<Int>, recargo: Double): String =
+            MessageDigest.getInstance("SHA-1").digest((renglones.joinToString(",") + "|" + Math.round(recargo * 100)).toByteArray())
+                .joinToString("") { "%02x".format(it) }.take(LARGO_CLAVE)
+
         fun fechaAhora(): String = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS).format(FORMATO_ISO)
 
         /** codigo y vencimiento: vacío = NULL (así los códigos vacíos no chocan entre sí). */
@@ -815,6 +829,12 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                     q.texto(3), q.real(4), q.texto(5), q.texto(6), q.texto(7), q.real(8), q.real(9),
                     q.entero(10) != 0L, q.texto(11))
             }
+            // Las que se reemplazaron al cobrarlas: uuid de la original -> ¿quedó una parte sin cobrar?
+            val reemplazadas = HashMap<String, Boolean>()
+            db.consultar("SELECT uuid FROM operaciones WHERE uuid LIKE 'div-%'") { q ->
+                val uuid = q.texto(0)
+                divisionDe(uuid)?.let { d -> reemplazadas[d.origen] = reemplazadas[d.origen] == true || uuid.endsWith("-p") }
+            }
             for (c in cabeceras) {
                 val items = mutableListOf<ItemOperacion>()
                 db.consultar("SELECT producto_id, nombre, presentacion, cantidad, precio_unitario, producto_uuid FROM operacion_items " +
@@ -822,7 +842,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                     items += ItemOperacion(i.entero(0), i.texto(1), i.texto(2), i.entero(3).toInt(), i.real(4), i.texto(5))
                 }
                 lista += Operacion(c.id, c.uuid, c.tipo, c.fecha, c.total, c.anulada, c.medioPago, c.cliente, c.descuento, c.recargo, items,
-                    c.pendiente, c.cobrada)
+                    c.pendiente, c.cobrada, c.anulada.isNotEmpty() && c.uuid in reemplazadas, c.anulada.isNotEmpty() && reemplazadas[c.uuid] == true)
             }
         } catch (_: Exception) {
         }
@@ -831,41 +851,45 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
 
     /** Anular (también sirve para una devolución): el stock vuelve con ajustes y queda marcada; no se borra. Todo o nada. */
     fun anularOperacion(id: Long): Resultado = intentar(id) {
-        db.transaccion {
-            var fila: Triple<String, Boolean, String>? = null
-            db.consultar("SELECT uuid, tipo, anulada FROM operaciones WHERE id = ?", id) { f ->
-                if (fila == null) fila = Triple(f.texto(0), f.texto(1) == "venta", f.texto(2))
-            }
-            val (uuidOperacion, venta, anulada) = fila ?: throw Rechazo("Esa venta o compra ya no existe.")
-            if (anulada.isNotEmpty()) throw Rechazo(if (venta) "Esa venta ya estaba anulada." else "Esa compra ya estaba anulada.")
-
-            class Movido(val uuid: String, val nombre: String, val cantidad: Long)
-            val movidos = mutableListOf<Movido>()
-            db.consultar("SELECT producto_uuid, MAX(nombre), SUM(cantidad) FROM operacion_items " +
-                "WHERE operacion_id = ? AND producto_uuid != '' GROUP BY producto_uuid", id) { movidos += Movido(it.texto(0), it.texto(1), it.entero(2)) }
-
-            val ahoraTexto = fechaAhora()
-            for (m in movidos) {
-                if (!venta) {            // lo comprado ya se pudo haber vendido: el stock no puede quedar negativo
-                    val existe = (db.valorEntero("SELECT COUNT(*) FROM productos WHERE uuid = ? AND borrado = 0", m.uuid) ?: 0) > 0
-                    val hay = sumaMovimientos(m.uuid)
-                    if (existe && hay < m.cantidad)
-                        throw Rechazo("No se puede anular la compra: de «${m.nombre}» quedan $hay y se habían comprado ${m.cantidad} " +
-                            "(ya se vendió una parte). Si hace falta, corregí la cantidad a mano.")
-                }
-                // uuid fijo (la venta/compra + el producto): si se anula en los dos lados, queda un solo ajuste
-                val uuidAjuste = "anul-$uuidOperacion-${m.uuid}"
-                if (db.valorEntero("SELECT id FROM ajustes_stock WHERE uuid = ?", uuidAjuste) != null) continue
-                val a = db.insertar("INSERT INTO ajustes_stock (uuid, producto_uuid, delta, fecha, motivo) VALUES (?, ?, ?, ?, ?)",
-                    uuidAjuste, m.uuid, if (venta) m.cantidad else -m.cantidad, ahoraTexto,
-                    if (venta) "Anulación de venta" else "Anulación de compra")
-                marcar("ajustes_stock", a)
-            }
-            db.ejecutar("UPDATE operaciones SET anulada = ? WHERE id = ?", ahoraTexto, id)
-            marcar("operaciones", id)
-            for (m in movidos) recalcularCantidad(m.uuid)
-        }
+        db.transaccion { anularSinConfirmar(id) }
         Resultado(true, id = id)
+    }
+
+    /** Lo mismo, dentro de una transacción ya abierta. En «ajustes» deja los uuid de los movimientos de stock. */
+    private fun anularSinConfirmar(id: Long, ajustes: MutableList<String>? = null) {
+        var fila: Triple<String, Boolean, String>? = null
+        db.consultar("SELECT uuid, tipo, anulada FROM operaciones WHERE id = ?", id) { f ->
+            if (fila == null) fila = Triple(f.texto(0), f.texto(1) == "venta", f.texto(2))
+        }
+        val (uuidOperacion, venta, anulada) = fila ?: throw Rechazo("Esa venta o compra ya no existe.")
+        if (anulada.isNotEmpty()) throw Rechazo(if (venta) "Esa venta ya estaba anulada." else "Esa compra ya estaba anulada.")
+
+        class Movido(val uuid: String, val nombre: String, val cantidad: Long)
+        val movidos = mutableListOf<Movido>()
+        db.consultar("SELECT producto_uuid, MAX(nombre), SUM(cantidad) FROM operacion_items " +
+            "WHERE operacion_id = ? AND producto_uuid != '' GROUP BY producto_uuid", id) { movidos += Movido(it.texto(0), it.texto(1), it.entero(2)) }
+
+        val ahoraTexto = fechaAhora()
+        for (m in movidos) {
+            if (!venta) {            // lo comprado ya se pudo haber vendido: el stock no puede quedar negativo
+                val existe = (db.valorEntero("SELECT COUNT(*) FROM productos WHERE uuid = ? AND borrado = 0", m.uuid) ?: 0) > 0
+                val hay = sumaMovimientos(m.uuid)
+                if (existe && hay < m.cantidad)
+                    throw Rechazo("No se puede anular la compra: de «${m.nombre}» quedan $hay y se habían comprado ${m.cantidad} " +
+                        "(ya se vendió una parte). Si hace falta, corregí la cantidad a mano.")
+            }
+            // uuid fijo (la venta/compra + el producto): si se anula en los dos lados, queda un solo ajuste
+            val uuidAjuste = "anul-$uuidOperacion-${m.uuid}"
+            ajustes?.add(uuidAjuste)
+            if (db.valorEntero("SELECT id FROM ajustes_stock WHERE uuid = ?", uuidAjuste) != null) continue
+            val a = db.insertar("INSERT INTO ajustes_stock (uuid, producto_uuid, delta, fecha, motivo) VALUES (?, ?, ?, ?, ?)",
+                uuidAjuste, m.uuid, if (venta) m.cantidad else -m.cantidad, ahoraTexto,
+                if (venta) "Anulación de venta" else "Anulación de compra")
+            marcar("ajustes_stock", a)
+        }
+        db.ejecutar("UPDATE operaciones SET anulada = ? WHERE id = ?", ahoraTexto, id)
+        marcar("operaciones", id)
+        for (m in movidos) recalcularCantidad(m.uuid)
     }
 
     // ====================================================================== ventas pendientes de cobro
@@ -874,24 +898,103 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
     fun pendientesDeCobro(): List<Operacion> = operaciones(FiltroOperaciones(soloSinCobrar = true, limite = -1)).reversed()
 
     /** Todo o nada: anota cuándo y cómo pagó; desde ahí suman en los reportes (el stock ya había bajado). */
-    fun cobrarOperaciones(ids: List<Long>, medioPago: String): Resultado {
-        if (ids.isEmpty()) return Resultado(false, "No hay ventas para cobrar.")
-        return intentar(ids.first()) {
+    fun cobrarOperaciones(ids: List<Long>, medioPago: String): Resultado = cobrar(ids.map { CobroVenta(it) }, medioPago)
+
+    /**
+     * Lo mismo, pero eligiendo productos y con un recargo opcional sobre lo que se paga (2.15.0). Una venta no cambia
+     * nunca: si se cobra una parte, o con recargo, la venta U se anula y la reemplazan «div-U-<clave>-c» (lo cobrado) y
+     * «div-U-<clave>-p» (lo que falta), con la misma fecha y cliente. La clave sale de qué se cobró: si en la PC y en
+     * el celular se cobra lo mismo antes de sincronizar, las dos divisiones son la misma. Igual que Stock::cobrar de la PC.
+     */
+    fun cobrar(cobros: List<CobroVenta>, medioPago: String, recargo: Double = 0.0, recargoEnPorcentaje: Boolean = false): Resultado {
+        if (cobros.isEmpty()) return Resultado(false, "No hay ventas para cobrar.")
+        if (recargo < 0) return Resultado(false, "El recargo no puede ser negativo.")
+        val pendientes = pendientesDeCobro().associateBy { it.id }
+        return intentar(cobros.first().id) {
             db.transaccion {
                 val ahoraTexto = fechaAhora()
-                for (id in ids) {
-                    var fila: Triple<Boolean, String, String>? = null
-                    db.consultar("SELECT pendiente, cobrada, anulada FROM operaciones WHERE id = ?", id) { f ->
-                        if (fila == null) fila = Triple(f.entero(0) != 0L, f.texto(1), f.texto(2))
-                    }
-                    val (pendiente, cobrada, anulada) = fila ?: throw Rechazo("Esa venta ya no existe.")
+                val medio = medioPago.simplificado()
+                class Parte(val venta: Operacion, val renglones: List<Int>, val monto: ParteVenta)
+                val partes = mutableListOf<Parte>()
+                var total = 0.0
+                for (c in cobros) {
+                    val anulada = db.valorTexto("SELECT anulada FROM operaciones WHERE id = ?", c.id) ?: throw Rechazo("Esa venta ya no existe.")
                     if (anulada.isNotEmpty()) throw Rechazo("Esa venta está anulada.")
-                    if (!pendiente || cobrada.isNotEmpty()) throw Rechazo("Esa venta ya estaba cobrada.")
-                    db.ejecutar("UPDATE operaciones SET cobrada = ?, medio_pago = ? WHERE id = ?", ahoraTexto, medioPago.simplificado(), id)
-                    marcar("operaciones", id)
+                    val venta = pendientes[c.id]
+                    if (venta == null || partes.any { it.venta.id == c.id }) throw Rechazo("Esa venta ya estaba cobrada.")
+                    if (c.renglones.any { it !in venta.items.indices }) throw Rechazo("Ese producto no está en la venta.")
+                    val renglones = venta.items.indices.filter { c.renglones.isEmpty() || it in c.renglones }
+                    partes += Parte(venta, renglones, parteDeVenta(venta, renglones.toSet()))
+                    total = aCentavos(total + partes.last().monto.total)
+                }
+
+                // Un recargo en pesos se reparte entre las ventas según lo que se paga de cada una; el resto va a la última
+                val recargoTotal = montoEnPesos(recargo, recargoEnPorcentaje, total)
+                var repartido = 0.0
+                partes.forEachIndexed { n, p ->
+                    val o = p.venta
+                    val suRecargo = if (n == partes.lastIndex) aCentavos(recargoTotal - repartido)
+                                    else if (total > 0) aCentavos(recargoTotal * p.monto.total / total) else 0.0
+                    repartido = aCentavos(repartido + suRecargo)
+                    val entera = p.renglones.size == o.items.size
+                    if (entera && suRecargo <= 0) {
+                        db.ejecutar("UPDATE operaciones SET cobrada = ?, medio_pago = ? WHERE id = ?", ahoraTexto, medio, o.id)
+                        marcar("operaciones", o.id)
+                        return@forEachIndexed
+                    }
+                    anularSinConfirmar(o.id)
+                    val base = "div-${o.uuid}-${claveDivision(p.renglones, suRecargo)}"
+                    val tocados = LinkedHashSet<String>()
+                    for (cobrada in listOf(true, false)) {
+                        if (!cobrada && entera) continue
+                        val nueva = db.insertar("INSERT INTO operaciones (uuid, tipo, fecha, total, medio_pago, cliente, descuento, recargo, " +
+                            "pendiente, cobrada) VALUES (?, 'venta', ?, ?, ?, ?, ?, ?, 1, ?)", base + (if (cobrada) "-c" else "-p"), o.fecha,
+                            if (cobrada) aCentavos(p.monto.total + suRecargo) else aCentavos(o.total - p.monto.total),
+                            if (cobrada) medio else "", o.cliente,
+                            if (cobrada) p.monto.descuento else aCentavos(o.descuento - p.monto.descuento),
+                            if (cobrada) aCentavos(p.monto.recargo + suRecargo) else aCentavos(o.recargo - p.monto.recargo),
+                            if (cobrada) ahoraTexto else "")
+                        marcar("operaciones", nueva)
+                        o.items.forEachIndexed { i, it ->
+                            if ((i in p.renglones) != cobrada) return@forEachIndexed
+                            db.ejecutar("INSERT INTO operacion_items (operacion_id, producto_id, producto_uuid, nombre, presentacion, cantidad, " +
+                                "precio_unitario) VALUES (?, ?, ?, ?, ?, ?, ?)", nueva, if (it.productoId != 0L) it.productoId else null,
+                                it.productoUuid, it.nombre, it.presentacion, it.cantidad, it.precioUnitario)
+                            if (it.productoUuid.isNotEmpty()) tocados += it.productoUuid
+                        }
+                    }
+                    for (u in tocados) recalcularCantidad(u)
                 }
             }
-            Resultado(true, id = ids.first())
+            Resultado(true, id = cobros.first().id)
+        }
+    }
+
+    /**
+     * Una misma venta dividida de dos formas distintas (en la PC y en el celular, sin sincronizar en el medio): los
+     * productos quedarían vendidos dos veces. Vale una sola división, la de clave más chica (los dos equipos eligen la
+     * misma), y las ventas de la otra, o las que salieron de dividirlas, se anulan. «divididas»: las que llegaron.
+     */
+    private fun resolverDivisiones(divididas: List<String>, r: ResultadoAplicar) {
+        val raices = divididas.mapNotNull { uuid ->
+            generateSequence(divisionDe(uuid)) { divisionDe(it.origen) }.lastOrNull()?.origen
+        }.toSet()
+        for (raiz in raices) {
+            class Venta(val id: Long, val uuid: String, val anulada: Boolean)
+            val familia = mutableListOf<Venta>()
+            db.consultar("SELECT id, uuid, anulada FROM operaciones WHERE uuid LIKE 'div-%' AND instr(uuid, ?) > 0", raiz) {
+                familia += Venta(it.entero(0), it.texto(1), it.texto(2).isNotEmpty())
+            }
+            // De cada venta dividida, la clave de la división que vale
+            val gana = familia.mapNotNull { divisionDe(it.uuid) }.groupBy({ it.origen }, { it.clave }).mapValues { it.value.min() }
+            for (v in familia) {
+                if (v.anulada || generateSequence(divisionDe(v.uuid)) { divisionDe(it.origen) }.all { gana[it.origen] == it.clave }) continue
+                val ajustes = mutableListOf<String>()
+                anularSinConfirmar(v.id, ajustes)
+                r.aceptadas.removeAll { it == v.uuid }      // quedó distinta de como llegó: hay que devolverla
+                r.ganadorasLocales += v.uuid
+                r.ganadorasLocales += ajustes
+            }
         }
     }
 
@@ -1203,6 +1306,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                     }
                 }
                 for (u in tocados) recalcularCantidad(u)
+                // Después de tener todo: puede haber llegado otra división de una venta que acá también se dividió
+                resolverDivisiones((0 until filas.length()).mapNotNull { (filas.opt(it) as? JSONObject)?.txt("u") }.filter { it.startsWith("div-") }, r)
             }
         } catch (e: Exception) {
             return ResultadoAplicar(ok = false, error = e.message ?: e.toString())

@@ -34,7 +34,7 @@ guardada en la base (tablas `operaciones` y `operacion_items`) con fecha y total
 ## Versión 2.10.0
 | Pedido | Cómo quedó |
 |---|---|
-| Ventas pendientes de cobro (2.14.0) | «Queda pendiente de cobro» en la venta; se cobran en el botón **Pendientes** (PC) / menú → Pendientes de cobro (celular), por cliente. Columnas `pendiente` y `cobrada` de `operaciones` con ALTER TABLE (el esquema sigue en 4); los reportes cuentan la venta el día de `cobrada`. Se cobra completa: no hay pagos en partes |
+| Ventas pendientes de cobro (2.14.0) | «Queda pendiente de cobro» en la venta; se cobran en el botón **Pendientes** (PC) / menú → Pendientes de cobro (celular), por cliente. Columnas `pendiente` y `cobrada` de `operaciones` con ALTER TABLE (el esquema sigue en 4); los reportes cuentan la venta el día de `cobrada`. Desde la 2.15.0 se puede cobrar solo algunos productos y con recargo: la venta se anula y la reemplazan `div-<uuid>-<clave>-c` (cobrado) y `-p` (lo que falta); ver `Stock::cobrar` y `resolverDivisiones` |
 | Historial de operaciones | Botón **Historial** (PC) / menú → Historial de ventas y compras (celular): lista por fecha con el detalle, filtro por tipo y fechas (`Stock::operaciones(FiltroOperaciones)`) |
 | Anular (devoluciones) | `Stock::anularOperacion`: ajustes inversos en una transacción (uuid fijo `anul-<op>-<producto>`) y la venta/compra queda con `anulada`; no se borra y los reportes no la cuentan. Una compra no se anula si el stock quedaría negativo |
 | Medio de pago, cliente y descuento | Opcionales en la venta. Columnas nuevas de `operaciones` agregadas con ALTER TABLE **sin cambiar el esquema** (sigue en 4): la 2.9.x abre la base y, al sincronizar, ignora los campos nuevos (`anul`, `mp`, `cli`, `desc`) pero recibe los ajustes de stock |
@@ -109,7 +109,7 @@ Al pegar:
 | `escritorio/dialogooperacion.cpp` | Ventana de venta / compra |
 | `escritorio/dialogoreportes.cpp` | Reportes y avisos |
 | `escritorio/dialogohistorial.cpp` | Historial de ventas y compras (anular) |
-| `escritorio/dialogopendientes.cpp` | Ventas pendientes de cobro, por cliente (cobrar y anular) |
+| `escritorio/dialogopendientes.cpp` | Ventas pendientes de cobro, por cliente y producto (cobrar todo o una parte, con recargo, y anular) |
 | `escritorio/portapapeles.cpp` | Convierte renglones a texto (para otros programas) y texto a productos |
 | `escritorio/xlsxlector.cpp`, `importarexcel.cpp` | Importación desde Excel (sin librerías externas) |
 | `movil-android/` | La app del celular (Kotlin + Compose): `nucleo/` (base y sincronización), `ui/` (pantallas), `Escaner.kt` (lector de códigos de Google) |

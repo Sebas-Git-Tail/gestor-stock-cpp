@@ -93,6 +93,10 @@ public:
     QList<Operacion> pendientesDeCobro() const;
     int cantidadSinCobrar() const;
     Resultado cobrarOperaciones(const QList<qint64>& ids, const QString& medioPago);
+    // Lo mismo, pero eligiendo productos y con un recargo opcional sobre lo que se paga (2.15.0). Una venta no cambia
+    // nunca: si se cobra una parte, o con recargo, se anula y la reemplazan otras con la misma fecha y cliente (lo
+    // cobrado y lo que falta). El stock queda igual y las versiones anteriores lo entienden.
+    Resultado cobrar(const QList<CobroVenta>& cobros, const QString& medioPago, double recargo = 0, bool recargoEnPorcentaje = false);
     QStringList clientes() const;                                            // los ya usados, para no escribirlos distinto
 
     // ---- reportes y avisos
@@ -140,6 +144,9 @@ private:
     void anotarAjuste(const QString& productoUuid, qint64 delta, const QString& motivo);
     qint64 sumaMovimientos(const QString& productoUuid) const;    // ajustes + compras - ventas (puede dar negativo)
     void recalcularCantidad(const QString& productoUuid);        // cantidad = max(0, suma de movimientos)
+    // Las dos, dentro de una transacción ya abierta
+    QString anularSinConfirmar(qint64 id, QStringList* ajustes = nullptr);   // devuelve el error ("" = bien)
+    void resolverDivisiones(const QStringList& divididas, ResultadoAplicar* r);
     QJsonObject jsonProducto(qint64 id) const;
     QJsonObject jsonColumna(qint64 id) const;
     QJsonObject jsonAjuste(qint64 id) const;

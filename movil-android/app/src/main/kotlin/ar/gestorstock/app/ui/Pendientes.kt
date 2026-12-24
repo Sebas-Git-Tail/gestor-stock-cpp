@@ -1,5 +1,6 @@
 // Ventas pendientes de cobro: los productos ya salieron del stock y falta que los paguen. Por cliente, con lo que
-// debe cada uno; se cobra todo junto o una sola venta. Al cobrar empiezan a sumar en los reportes.
+// debe cada uno y cada producto que llevó; se cobra todo junto o lo que se marque. Al cobrar empiezan a sumar en los
+// reportes.
 package ar.gestorstock.app.ui
 
 import androidx.compose.foundation.background
@@ -21,17 +22,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ar.gestorstock.app.Controlador
 import ar.gestorstock.app.FilaPendiente
+import ar.gestorstock.app.nucleo.CobroVenta
 import com.sebastian.comun.ui.Dialogo
 import com.sebastian.comun.ui.colores
 
-/** Lo que se está por cobrar: de quién, cuánto y qué ventas. */
-private class Cobro(val cliente: String, val total: String, val ids: List<Long>)
+/** Lo que se está por cobrar: de quién, cuánto y qué. */
+private class Cobro(val cliente: String, val importe: Double, val cobros: List<CobroVenta>, val parcial: Boolean)
 
 @Composable
 fun PantallaPendientes(c: Controlador, alVolver: () -> Unit) {
     val clientes = remember(c.revision) { c.pendientes() }
     val total = remember(c.revision) { c.totalPendiente() }
-    var abierta by remember { mutableLongStateOf(-1L) }        // la venta que muestra el detalle
+    // Lo marcado para cobrar: venta -> renglones. Se vacía si cambia algo (al cobrar o al sincronizar)
+    var marcados by remember(c.revision) { mutableStateOf<Map<Long, Set<Int>>>(emptyMap()) }
     var cobro by remember { mutableStateOf<Cobro?>(null) }
     var aAnular by remember { mutableStateOf<FilaPendiente?>(null) }
 
@@ -51,31 +54,34 @@ fun PantallaPendientes(c: Controlador, alVolver: () -> Unit) {
                         Text(cl.debe, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colores.tinta)
                     }
                     for (v in cl.ventas) {
-                        Column(Modifier.fillMaxWidth().clickable { abierta = if (abierta == v.id) -1 else v.id }.padding(vertical = 4.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(v.fecha, Modifier.weight(1f), fontSize = 13.sp, color = colores.tintaApagada)
-                                Text(v.total, fontSize = 13.sp, color = colores.tinta)
-                            }
-                            if (abierta != v.id) Text(v.resumen, color = colores.tintaSecundaria, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            else {
-                                for (i in v.items) Row(Modifier.padding(start = 12.dp)) {
-                                    Text(i.texto, Modifier.weight(1f), fontSize = 13.sp, color = colores.tinta)
-                                    Text(i.subtotal, fontSize = 13.sp, color = colores.tinta)
-                                }
-                                Row {
-                                    if (cl.ventas.size > 1)
-                                        TextButton({ cobro = Cobro(cl.nombre, v.total, listOf(v.id)) },
-                                            colors = ButtonDefaults.textButtonColors(contentColor = colores.azul)) { Text("Cobrar solo esta") }
-                                    TextButton({ aAnular = v }, colors = ButtonDefaults.textButtonColors(contentColor = ROJO_ERROR)) {
-                                        Text("Anular (devolvió)")
-                                    }
-                                }
+                        val suyos = marcados[v.id].orEmpty()
+                        fun marcar(renglones: Set<Int>) { marcados = if (renglones.isEmpty()) marcados - v.id else marcados + (v.id to renglones) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(v.fecha, Modifier.weight(1f), fontSize = 13.sp, color = colores.tintaApagada)
+                            Text(v.total, fontSize = 13.sp, color = colores.tintaSecundaria)
+                            TextButton({ aAnular = v }, colors = ButtonDefaults.textButtonColors(contentColor = ROJO_ERROR)) { Text("Devolvió") }
+                        }
+                        v.items.forEachIndexed { i, item ->
+                            val producto = i < v.productos
+                            Row(if (producto) Modifier.fillMaxWidth().clickable { marcar(if (i in suyos) suyos - i else suyos + i) } else Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                if (producto) Checkbox(i in suyos, { marcar(if (it) suyos + i else suyos - i) },
+                                    colors = CheckboxDefaults.colors(checkedColor = colores.acento))
+                                else Spacer(Modifier.width(48.dp))
+                                Text(item.texto, Modifier.weight(1f), fontSize = 14.sp, color = if (producto) colores.tinta else colores.tintaApagada)
+                                Text(item.subtotal, fontSize = 14.sp, color = if (producto) colores.tinta else colores.tintaApagada)
                             }
                         }
                     }
-                    Button({ cobro = Cobro(cl.nombre, cl.debe, cl.ventas.map { it.id }) }, Modifier.fillMaxWidth(),
+                    // Sin nada marcado (o con todo) se cobra todo lo del cliente
+                    val elegidas = cl.ventas.filter { it.id in marcados }.map { CobroVenta(it.id, marcados.getValue(it.id)) }
+                    val parcial = elegidas.isNotEmpty() &&
+                        !(elegidas.size == cl.ventas.size && cl.ventas.all { marcados.getValue(it.id).size == it.productos })
+                    val cobros = if (parcial) elegidas else cl.ventas.map { CobroVenta(it.id) }
+                    val importe = remember(c.revision, cobros) { c.importeDe(cobros) }
+                    Button({ cobro = Cobro(cl.nombre, importe, cobros, parcial) }, Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = colores.acento, contentColor = Color.White)) {
-                        Text(if (cl.ventas.size == 1) "Cobrar" else "Cobrar las ${cl.ventas.size} ventas")
+                        Text((if (parcial) "Cobrar lo marcado: " else "Cobrar todo: ") + c.precioTexto(importe))
                     }
                 }
             }
@@ -84,20 +90,28 @@ fun PantallaPendientes(c: Controlador, alVolver: () -> Unit) {
 
     cobro?.let { x ->
         var medio by remember(x) { mutableStateOf("") }
+        var recargo by remember(x) { mutableStateOf("") }
+        var porcentaje by remember(x) { mutableStateOf(true) }
+        val monto = c.recargoDe(recargo, porcentaje, x.importe)
+        val listo = medio.isNotBlank() && monto != null
         AlertDialog({ cobro = null }, containerColor = colores.superficie,
             title = { Text("Cobrar", color = colores.tinta) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("${x.cliente} paga ${x.total}" + (if (x.ids.size > 1) " (${x.ids.size} ventas)." else "."), color = colores.tinta)
+                    Text("${x.cliente} paga ${c.precioTexto(x.importe)}." + (if (x.parcial) " El resto queda pendiente." else ""), color = colores.tinta)
                     MedioDePago(medio, { medio = it }, Modifier.fillMaxWidth())
+                    Ajuste("Recargo (opcional)", recargo, porcentaje, Modifier.fillMaxWidth(),
+                        { recargo = it; if (it.contains('%')) porcentaje = true }, { if (porcentaje != it) { porcentaje = it; recargo = "" } })
+                    Text(if (monto == null) "El recargo no es un número válido." else "Total a cobrar: " + c.precioTexto(x.importe + monto),
+                        fontWeight = FontWeight.Bold, color = if (monto == null) ROJO_ERROR else colores.tinta)
                 }
             },
             confirmButton = {
                 TextButton({
                     cobro = null
-                    val err = c.cobrar(x.ids, medio)
-                    c.avisar(err.ifEmpty { "Cobrado: ${x.cliente} pagó ${x.total}" })
-                }, enabled = medio.isNotBlank()) { Text("Cobrar", color = if (medio.isNotBlank()) colores.azul else colores.tintaApagada) }
+                    val err = c.cobrar(x.cobros, medio, monto ?: 0.0)
+                    c.avisar(err.ifEmpty { "Cobrado: ${x.cliente} pagó ${c.precioTexto(x.importe + (monto ?: 0.0))}" })
+                }, enabled = listo) { Text("Cobrar", color = if (listo) colores.azul else colores.tintaApagada) }
             },
             dismissButton = { TextButton({ cobro = null }) { Text("Cancelar", color = colores.tintaSecundaria) } })
     }

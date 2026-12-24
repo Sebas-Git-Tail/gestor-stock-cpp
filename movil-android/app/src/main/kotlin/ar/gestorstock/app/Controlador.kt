@@ -60,7 +60,8 @@ data class FilaHistorial(val id: Long, val venta: Boolean, val tipo: String, val
                          val estado: String, val faltaCobrar: Boolean = false)
 
 /** Una venta sin cobrar, y las de un mismo cliente juntas. */
-data class FilaPendiente(val id: Long, val fecha: String, val total: String, val resumen: String, val items: List<ItemHistorial>)
+/** «productos»: los primeros items (se pueden cobrar de a uno); los demás son el descuento y el recargo. */
+data class FilaPendiente(val id: Long, val fecha: String, val total: String, val productos: Int, val items: List<ItemHistorial>)
 
 data class ClientePendiente(val clave: String, val nombre: String, val debe: String, val ventas: List<FilaPendiente>)
 
@@ -412,6 +413,8 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
                 total = if (venta || o.total > 0) formatearPrecio(o.total) else "",
                 resumen = resumen, datos = datos.joinToString(" · "), items = items, anulada = o.estaAnulada,
                 estado = when {
+                    o.dividida -> "Dividida al cobrar (${fechaCorta(o.anulada)})"
+                    o.reemplazada -> "Cobrada con recargo (${fechaCorta(o.anulada)})"
                     o.estaAnulada -> "Anulada el ${fechaCorta(o.anulada)}"
                     o.faltaCobrar -> "Pendiente de cobro"
                     o.cobrada.isNotEmpty() -> "Cobrada el ${fechaCorta(o.cobrada)}"
@@ -444,15 +447,27 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
         .map { (clave, ventas) ->
             ClientePendiente(clave, ventas.last().cliente, formatearPrecio(ventas.sumOf { it.total }), ventas.map { o ->
                 FilaPendiente(o.id, fechaHoraCorta(o.fecha), formatearPrecio(o.total),
-                    o.items.joinToString(", ") { "${it.nombre} ×${it.cantidad}" }, renglones(o))
+                    o.items.size, renglones(o))
             })
         }
 
     fun totalPendiente(): String = formatearPrecio(s { pendientesDeCobro() }.sumOf { it.total })
     fun clientes(): List<String> = s { clientes() }
 
-    /** Anota el pago de esas ventas (todas o ninguna). Devuelve el error ("" si salió bien). */
-    fun cobrar(ids: List<Long>, medioPago: String) = resultado(s { cobrarOperaciones(ids, medioPago) })
+    /** Cuánto se paga por lo elegido, sin el recargo. */
+    fun importeDe(cobros: List<CobroVenta>): Double = s { pendientesDeCobro() }.let { ventas ->
+        aCentavos(cobros.sumOf { c -> ventas.firstOrNull { it.id == c.id }?.let { parteDeVenta(it, c.renglones).total } ?: 0.0 })
+    }
+
+    /** El recargo escrito, en pesos; null si no es un número. Con «%» adentro vale como porcentaje. */
+    fun recargoDe(texto: String, porcentaje: Boolean, importe: Double): Double? {
+        val t = texto.replace("%", "").trim()
+        val valor = if (t.isEmpty()) 0.0 else parsearPrecio(t) ?: return null
+        return montoEnPesos(valor, porcentaje || texto.contains('%'), importe)
+    }
+
+    /** Anota el pago de lo elegido (todo o nada); el recargo, en pesos. Devuelve el error ("" si salió bien). */
+    fun cobrar(cobros: List<CobroVenta>, medioPago: String, recargo: Double) = resultado(s { cobrar(cobros, medioPago, recargo) })
 
     /** Devuelve el stock y la deja anulada. */
     fun anularOperacion(id: Long) = resultado(s { anularOperacion(id) })

@@ -101,7 +101,7 @@ void DialogoHistorial::cargar()
     const QColor apagado = tema::colores().texto3;
     for (const Operacion& o : operaciones_) {
         const bool venta = o.tipo == TipoOperacion::Venta;
-        if (o.estaAnulada()) ++anuladas;
+        if (o.estaAnulada()) anuladas += o.reemplazada ? 0 : 1;       // si se reemplazó al cobrarla, valen sus partes
         else if (o.faltaCobrar()) { ++sinCobrar; totalSinCobrar += o.total; }
         else if (venta) { ++ventas; totalVentas += o.total; }
         else ++compras;
@@ -136,7 +136,10 @@ void DialogoHistorial::cargar()
             fila->setText(ColEstado, tr("Cobrada el %1").arg(fechaTexto(o.cobrada, QStringLiteral("dd/MM/yyyy"))));
         }
         if (o.estaAnulada()) {
-            fila->setText(ColEstado, tr("Anulada el %1").arg(fechaTexto(o.anulada, QStringLiteral("dd/MM/yyyy"))));
+            const QString dia = fechaTexto(o.anulada, QStringLiteral("dd/MM/yyyy"));
+            fila->setText(ColEstado, o.dividida ? tr("Dividida al cobrar (%1)").arg(dia)
+                                   : o.reemplazada ? tr("Cobrada con recargo (%1)").arg(dia) : tr("Anulada el %1").arg(dia));
+            if (o.reemplazada) fila->setToolTip(ColEstado, tr("Lo que vale está en las otras ventas de este cliente con la misma fecha"));
             for (int c = 0; c < ui->arbol->columnCount(); ++c) {
                 QFont letra = fila->font(c);
                 letra.setStrikeOut(c != ColEstado);

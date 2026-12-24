@@ -439,6 +439,36 @@ class CruzadaGestorTest {
         }
     }
 
+    // 2.15.0: cobrar por partes y con recargo, en uno, en el otro, igual en los dos o distinto en cada uno
+    @Test fun divididaAlCobrarQuedaIgualEnLosDos() {
+        val hoy = java.time.LocalDate.now()
+        for (caso in listOf("en la PC", "en el celular", "igual en los dos", "distinto en cada uno", "entera en la PC")) {
+            val e = Escenario()
+            e.pc.crear(prod("Avena", 10, precios = listOf(Precio("", 33.35))))
+            e.pc.crear(prod("Maní", 10, precios = listOf(Precio("", 300.0))))
+            e.pc.crear(prod("Nuez", 10, precios = listOf(Precio("", 50.0))))
+            e.emparejar()
+            val enPc = e.pc.vender(Triple(e.pc.id("Avena"), 2, 33.35), Triple(e.pc.id("Maní"), 1, 300.0), Triple(e.pc.id("Nuez"), 1, 50.0),
+                datos = JSONObject().put("cli", "Juana").put("pend", true))
+            assertTrue(e.sincronizar().ok)
+            fun celular(renglon: Int, recargo: Double) =
+                e.cel.cobrar(listOf(CobroVenta(e.cel.pendientesDeCobro().single().id, setOf(renglon))), "Crédito", recargo, true).let { assertTrue(it.error, it.ok) }
+            when (caso) {
+                "en la PC" -> e.pc.orden("cobrarparte $enPc 0 15 Crédito")
+                "en el celular" -> celular(0, 15.0)
+                "igual en los dos" -> { e.pc.orden("cobrarparte $enPc 0 15 Crédito"); celular(0, 15.0) }
+                "distinto en cada uno" -> { e.pc.orden("cobrarparte $enPc 0 0 Crédito"); celular(1, 0.0); celular(1, 0.0) }
+                else -> { e.pc.orden("cobrar $enPc Efectivo"); celular(0, 0.0) }
+            }
+            assertTrue(caso, e.sincronizar().ok)
+            assertTrue(caso, e.sincronizar().ok)
+            assertEquals(caso, e.pc.resumen(), resumen(e.cel))
+            assertEquals(caso, listOf(8, 9, 9), listOf("Avena", "Maní", "Nuez").map { e.porNombre(it).cantidad })
+            val recargo = if (caso in listOf("distinto en cada uno", "entera en la PC")) 0.0 else 10.01      // 15 % de 66,70 = 10,005
+            assertEquals(caso, 416.70 + recargo, e.cel.reporte(hoy, hoy).ventas + e.cel.pendientesDeCobro().sumOf { it.total }, 0.001)
+        }
+    }
+
     // Uno de los dos recibió la venta pendiente con la 2.13 (sin entenderla) y se actualizó después
     @Test fun laPendienteSeCompletaEnElQueSeActualizaDespues() {
         fun comoLa213(ruta: String) = sqlCrudo(ruta, "ALTER TABLE operaciones DROP COLUMN pendiente", "ALTER TABLE operaciones DROP COLUMN cobrada")

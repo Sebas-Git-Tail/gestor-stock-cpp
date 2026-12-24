@@ -172,11 +172,43 @@ struct Operacion {
     // Hasta entonces bajó el stock pero no suma en los reportes, y después suma el día del cobro.
     bool pendiente = false;
     QString cobrada;
+    // 2.15.0: anulada porque al cobrarla se reemplazó por otras (ver Stock::cobrar): «dividida» si quedó una parte
+    // sin cobrar; si no, se cobró entera pero con recargo
+    bool reemplazada = false, dividida = false;
     QList<ItemOperacion> items;
 
     bool estaAnulada() const { return !anulada.isEmpty(); }
     bool faltaCobrar() const { return pendiente && cobrada.isEmpty() && !estaAnulada(); }
 };
+
+// Qué se cobra de una venta pendiente (2.15.0): los renglones elegidos (posición en Operacion::items; vacío = todos)
+struct CobroVenta {
+    qint64 id = 0;
+    QList<int> renglones;
+};
+
+// Lo que corresponde a unos renglones de una venta: el descuento y el recargo que tenía se reparten en proporción
+struct ParteVenta {
+    double total = 0, descuento = 0, recargo = 0;
+};
+
+inline ParteVenta parteDeVenta(const Operacion& o, const QList<int>& renglones)
+{
+    if (renglones.isEmpty() || renglones.size() >= o.items.size()) return {o.total, o.descuento, o.recargo};
+    double subtotal = 0, elegido = 0;
+    for (int i = 0; i < o.items.size(); ++i) {
+        const double importe = o.items.at(i).cantidad * o.items.at(i).precioUnitario;
+        subtotal += importe;
+        if (renglones.contains(i)) elegido += importe;
+    }
+    ParteVenta p;
+    if (subtotal > 0) {
+        p.descuento = std::round(o.descuento * elegido / subtotal * 100.0) / 100.0;
+        p.recargo = std::round(o.recargo * elegido / subtotal * 100.0) / 100.0;
+    }
+    p.total = std::round((elegido - p.descuento + p.recargo) * 100.0) / 100.0;
+    return p;
+}
 
 // Qué ventas y compras mostrar en el historial (ver Stock::operaciones)
 struct FiltroOperaciones {

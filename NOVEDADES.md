@@ -3,6 +3,23 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.15.0 (24/12/2026)
+- En «Pendientes» ahora se ve todo lo que se llevó cada cliente, un producto por renglón, con cantidad y precio.
+- Nuevo: cobrar un solo producto. En la PC, elegilo en la lista (con Ctrl, varios) y tocá «Cobrar solo este
+  producto»; en el celular, marcalo y tocá «Cobrar lo marcado». Lo demás queda pendiente, con la fecha en que se lo llevó.
+- Nuevo: recargo al cobrar, por ejemplo si paga con tarjeta. Se escribe en la misma ventana del cobro, en porcentaje o
+  en pesos, y muestra el total antes de confirmar.
+- Si la venta tenía descuento, al cobrar un producto se le descuenta la parte que le toca.
+- En el historial, la venta original queda como «Dividida al cobrar» o «Cobrada con recargo»: lo que cuenta en
+  Reportes son las ventas nuevas, no se suma dos veces. El stock no cambia.
+- Conviene actualizar la PC y el celular. Si uno queda con la 2.14, los importes y el stock le quedan bien igual,
+  pero ahí la venta original figura como anulada.
+- [Sebastián] La venta U se anula y la reemplazan «div-U-<clave>-c» (cobrado) y «div-U-<clave>-p» (lo que falta): sin
+  columnas ni campos nuevos en la sincronización. Si se cobró distinto en los dos lados antes de sincronizar, vale una
+  sola división (la de clave más chica) y la otra se anula: el stock no se duplica, pero lo cobrado en la que pierde
+  vuelve a figurar pendiente. Si en un lado se tocó «Devolvió» y en el otro se cobró una parte o con recargo, vale el
+  cobro: hay que anular a mano las ventas nuevas.
+
 ## 2.14.0 (22/12/2026)
 - Nuevo: vender y cobrar después. Al hacer la venta, marcá «Queda pendiente de cobro» y poné el cliente: los
   productos bajan del stock en el momento, pero el importe no suma todavía.
