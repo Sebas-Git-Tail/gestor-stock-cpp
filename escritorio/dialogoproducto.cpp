@@ -8,9 +8,15 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QScreen>
+#include <QScrollBar>
+#include <QShowEvent>
 #include <QTableWidgetItem>
 
 namespace {
+// Lo que se deja libre del alto de la pantalla: el título de la ventana y el panel (en Wayland, Qt no lo descuenta)
+constexpr int ALTO_RESERVADO = 90;
+
 QString numeroComoTexto(double v) { return QString::number(v, 'g', QLocale::FloatingPointShortest); }
 }
 
@@ -27,6 +33,15 @@ DialogoProducto::DialogoProducto(const QStringList& categorias, const QStringLis
 
     connect(ui->btnAgregarPrecio, &QPushButton::clicked, this, &DialogoProducto::filaNueva);
     connect(ui->btnQuitarPrecio, &QPushButton::clicked, this, &DialogoProducto::quitarFila);
+
+    // La rueda desplaza el formulario: ni les cambia el valor a estos campos (ver eventFilter) ni se lleva el foco
+    for (QWidget* campo : std::initializer_list<QWidget*>{ui->comboCategoria, ui->comboProveedor, ui->spinCantidad,
+                                                          ui->dateVencimiento, ui->spinStockMinimo}) {
+        campo->setFocusPolicy(Qt::StrongFocus);
+        campo->installEventFilter(this);
+    }
+    ui->tablaPrecios->setFocusPolicy(Qt::StrongFocus);
+    ui->textNotas->setFocusPolicy(Qt::StrongFocus);
 
     if (producto) {
         idProducto_ = producto->id;
@@ -57,6 +72,46 @@ void DialogoProducto::fijarCodigo(const QString& codigo)
 {
     ui->inputCodigo->setText(codigo);
     ui->inputNombre->setFocus();                  // lo que falta escribir es el nombre
+}
+
+void DialogoProducto::showEvent(QShowEvent* evento)
+{
+    if (!evento->spontaneous() && !testAttribute(Qt::WA_Resized)) ajustarTamano();
+    QDialog::showEvent(evento);                   // acá Qt la centra, ya con el tamaño definitivo
+}
+
+// Cada columna propia suma un renglón, y con varias la ventana no entraba en la pantalla de la tía (768 px de alto).
+// Si el formulario entra, abre del mismo tamaño que tendría sin desplazarse; si no, hasta donde da la pantalla.
+void DialogoProducto::ajustarTamano()
+{
+    const QSize pantalla = (parentWidget() ? parentWidget() : this)->screen()->availableGeometry().size();
+    const QSize minimo = ui->contenidoFormulario->minimumSizeHint();
+    const int botones = sizeHint().height() - ui->areaFormulario->sizeHint().height();      // y los márgenes
+    // La cuenta que hace Qt con cualquier ventana: su alto ideal hasta 2/3 de la pantalla, pero nunca menos que el mínimo
+    const int ideal = qMin(ui->contenidoFormulario->sizeHint().height() + botones, pantalla.height() * 2 / 3);
+    const int alto = qMin(qMax(ideal, minimo.height() + botones), pantalla.height() - ALTO_RESERVADO);
+    const QMargins m = ui->layoutDialogo->contentsMargins();
+    const int ancho = minimo.width() + m.left() + m.right() + ui->areaFormulario->verticalScrollBar()->sizeHint().width();
+    resize(qMin(qMax(width(), ancho), pantalla.width()), alto);
+}
+
+bool DialogoProducto::eventFilter(QObject* objeto, QEvent* evento)
+{
+    if (evento->type() == QEvent::Wheel) {
+        const auto* campo = qobject_cast<QWidget*>(objeto);
+        const bool seDesplaza = ui->areaFormulario->verticalScrollBar()->maximum() > 0;
+        if (campo && (seDesplaza || !campo->hasFocus())) {
+            evento->ignore();                     // sigue de largo hasta el área que se desplaza
+            return true;
+        }
+    }
+    return QDialog::eventFilter(objeto, evento);
+}
+
+void DialogoProducto::mostrar(QWidget* campo)
+{
+    campo->setFocus();
+    ui->areaFormulario->ensureWidgetVisible(campo);
 }
 
 // Títulos de las columnas, campos de las que se quitaron (escondidos) y un campo por cada columna propia
@@ -130,6 +185,7 @@ void DialogoProducto::agregarFila(const QString& presentacion, const QString& pr
 void DialogoProducto::filaNueva()
 {
     agregarFila();
+    mostrar(ui->tablaPrecios);
     const int fila = ui->tablaPrecios->rowCount() - 1;
     ui->tablaPrecios->setCurrentCell(fila, 0);
     ui->tablaPrecios->editItem(ui->tablaPrecios->item(fila, 0));
@@ -159,7 +215,7 @@ bool DialogoProducto::leerPrecios(QList<Precio>* precios, QString* error) const
     return true;
 }
 
-bool DialogoProducto::leerPropias(QHash<QString, QString>* extra, QString* error) const
+bool DialogoProducto::leerPropias(QHash<QString, QString>* extra, QString* error, QWidget** conError) const
 {
     extra->clear();
     for (const CampoPropio& p : propias_) {
@@ -169,6 +225,7 @@ bool DialogoProducto::leerPropias(QHash<QString, QString>* extra, QString* error
             *error = p.columna.tipo == TipoColumna::Fecha
                          ? tr("«%1» tiene que ser una fecha, por ejemplo 01/11/2026 (escribiste «%2»).").arg(p.columna.nombre, escrito.trimmed())
                          : tr("«%1» tiene que ser un número, por ejemplo 12,5 (escribiste «%2»).").arg(p.columna.nombre, escrito.trimmed());
+            if (conError) *conError = p.campo;
             return false;
         }
         if (!guardado.isEmpty()) extra->insert(p.columna.uuid, guardado);
@@ -180,17 +237,21 @@ void DialogoProducto::accept()
 {
     if (ui->inputNombre->text().trimmed().isEmpty()) {
         QMessageBox::warning(this, tr("Falta el nombre"), tr("El producto necesita un nombre."));
+        mostrar(ui->inputNombre);
         return;
     }
     QList<Precio> precios;
     QString error;
     if (!leerPrecios(&precios, &error)) {
         QMessageBox::warning(this, tr("Precio inválido"), error);
+        mostrar(ui->tablaPrecios);
         return;
     }
     QHash<QString, QString> extra;
-    if (!leerPropias(&extra, &error)) {
+    QWidget* conError = nullptr;
+    if (!leerPropias(&extra, &error, &conError)) {
         QMessageBox::warning(this, tr("Dato inválido"), error);
+        mostrar(conError);
         return;
     }
     QDialog::accept();

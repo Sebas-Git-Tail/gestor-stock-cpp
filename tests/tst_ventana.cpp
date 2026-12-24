@@ -29,6 +29,8 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
@@ -67,6 +69,19 @@ private:
 void cerrarCualquierMensaje(QWidget* w)
 {
     if (auto* m = qobject_cast<QMessageBox*>(w)) m->accept();
+}
+
+// Un paso de la rueda hacia abajo con el mouse en el medio de un widget. Entra por la ventana, como la de verdad:
+// a un QWheelEvent mandado con sendEvent, Qt no lo pasa al widget de atrás cuando el de adelante no lo usa.
+void ruedaAbajo(QWidget* w)
+{
+    QTest::wheelEvent(w->window()->windowHandle(), w->mapTo(w->window(), w->rect().center()), {0, -120});
+}
+
+// Si se ve entero dentro del área que se desplaza
+bool seVeEntero(const QScrollArea* area, const QWidget* w)
+{
+    return area->viewport()->rect().contains(QRect(w->mapTo(area->viewport(), QPoint(0, 0)), w->size()));
 }
 
 }
@@ -613,6 +628,108 @@ private slots:
         d.accept();
         QVERIFY(d.result() == QDialog::Accepted);
         QVERIFY(!d.resultado().extra.contains(stock_->columna(peso)->uuid));
+    }
+
+    void conMuchasColumnasElDialogoDeProductoEntraEnLaPantalla()
+    {
+        for (int i = 1; i <= 12; ++i) stock_->agregarColumna(QStringLiteral("Columna %1").arg(i), TipoColumna::Numero);
+        DialogoProducto d({}, {}, nullptr, nullptr, stock_->columnas());
+        d.show();
+        QTest::qWait(20);
+        const int pantalla = d.screen()->availableGeometry().height();
+        QVERIFY2(d.height() < pantalla, qPrintable(QStringLiteral("%1 de alto en una pantalla de %2").arg(d.height()).arg(pantalla)));
+        QVERIFY(d.minimumSizeHint().height() < 768 - 90);                    // y se puede achicar hasta entrar en la de la tía
+        d.resize(d.width(), 768 - 90);
+        QTest::qWait(20);
+
+        auto* area = d.findChild<QScrollArea*>("areaFormulario");
+        auto* botones = d.findChild<QDialogButtonBox*>("buttonBox");
+        auto* nombre = d.findChild<QLineEdit*>("inputNombre");
+        auto* notas = d.findChild<QWidget*>("textNotas");
+        QVERIFY(area && botones && nombre && notas);
+        QVERIFY(area->verticalScrollBar()->maximum() > 0);
+        QCOMPARE(area->horizontalScrollBar()->maximum(), 0);                 // a lo ancho no se corta nada
+        QVERIFY(d.rect().contains(botones->geometry()));                     // Aceptar y Cancelar, siempre a la vista
+        QCOMPARE(d.focusWidget(), d.findChild<QLineEdit*>("inputCodigo"));   // el foco arranca donde siempre
+
+        // Con Tab se recorre todo, y el campo donde se escribe siempre se ve
+        QVERIFY(!seVeEntero(area, d.campoPropio("Columna 12")));
+        for (int i = 0; i < 60 && d.focusWidget() != d.campoPropio("Columna 12"); ++i) QTest::keyClick(d.focusWidget(), Qt::Key_Tab);
+        QCOMPARE(d.focusWidget(), d.campoPropio("Columna 12"));
+        QVERIFY(seVeEntero(area, d.campoPropio("Columna 12")));
+        area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
+        QVERIFY(seVeEntero(area, notas));                                    // y se llega hasta lo último
+
+        // Si falta algo o está mal, el aviso lleva hasta ese campo aunque haya quedado fuera de la vista
+        Conductor c([&](QWidget* w) { cerrarCualquierMensaje(w); });
+        QVERIFY(!seVeEntero(area, nombre));
+        d.accept();
+        QCOMPARE(d.focusWidget(), nombre);
+        QVERIFY(seVeEntero(area, nombre));
+        nombre->setText("Yerba");
+        d.campoPropio("Columna 12")->setText("mucho");
+        QVERIFY(!seVeEntero(area, d.campoPropio("Columna 12")));
+        d.accept();
+        QCOMPARE(d.focusWidget(), d.campoPropio("Columna 12"));
+        QVERIFY(seVeEntero(area, d.campoPropio("Columna 12")));
+        QVERIFY(d.result() != QDialog::Accepted);
+    }
+
+    void conPocasColumnasElDialogoDeProductoNoSeDesplaza()
+    {
+        DialogoProducto d({}, {}, nullptr, nullptr, stock_->columnas());
+        d.show();
+        QTest::qWait(20);
+        auto* area = d.findChild<QScrollArea*>("areaFormulario");
+        QCOMPARE(area->verticalScrollBar()->maximum(), 0);
+        QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
+        QCOMPARE(d.width(), 520);                                            // el ancho de siempre
+    }
+
+    void laRuedaSobreElDialogoDeProductoNoCambiaLosValores()
+    {
+        for (int i = 1; i <= 12; ++i) stock_->agregarColumna(QStringLiteral("Columna %1").arg(i), TipoColumna::Texto);
+        Producto p;
+        p.nombre = "Yerba"; p.categoria = "Almacén"; p.proveedor = "Zucchi"; p.cantidad = 50; p.stockMinimo = 5; p.vencimiento = "2027-01-31";
+        DialogoProducto d({"Almacén", "Bebidas"}, {"Zucchi", "Otro"}, &p, nullptr, stock_->columnas());
+        d.show();
+        d.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&d));
+        auto* area = d.findChild<QScrollArea*>("areaFormulario");
+        auto* cantidad = d.findChild<QSpinBox*>("spinCantidad");
+        for (const char* nombre : {"comboCategoria", "comboProveedor", "spinCantidad", "dateVencimiento", "spinStockMinimo"}) {
+            auto* campo = d.findChild<QWidget*>(QLatin1String(nombre));
+            QVERIFY2(campo, nombre);
+            for (const bool conFoco : {false, true}) {
+                (conFoco ? campo : d.findChild<QWidget*>("inputCodigo"))->setFocus();
+                area->ensureWidgetVisible(campo);
+                area->verticalScrollBar()->setValue(area->verticalScrollBar()->value() - 40);   // que quede lugar para bajar
+                const int antes = area->verticalScrollBar()->value();
+                ruedaAbajo(campo);
+                QVERIFY2(area->verticalScrollBar()->value() > antes, nombre);                    // se movió el formulario
+                QCOMPARE(campo->hasFocus(), conFoco);                                            // y el foco quedó donde estaba
+            }
+        }
+        const Producto r = d.resultado();
+        QCOMPARE(r.cantidad, 50);
+        QCOMPARE(r.stockMinimo, 5);
+        QCOMPARE(r.categoria, QString("Almacén"));
+        QCOMPARE(r.proveedor, QString("Zucchi"));
+        QCOMPARE(r.vencimiento, QString("2027-01-31"));
+
+        // Si entra todo y no hay nada para desplazar, con el campo elegido la rueda sigue cambiando el valor, como antes
+        DialogoProducto chico({}, {}, &p);
+        chico.show();
+        QTest::qWait(20);
+        cantidad = chico.findChild<QSpinBox*>("spinCantidad");
+        chico.findChild<QWidget*>("inputCodigo")->setFocus();
+        ruedaAbajo(cantidad);
+        QCOMPARE(cantidad->value(), 50);
+        chico.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&chico));
+        cantidad->setFocus();
+        ruedaAbajo(cantidad);
+        QCOMPARE(cantidad->value(), 49);
     }
 
     void editarUnaFilaDesdeLaVentanaGuardaLasColumnasPropiasYLaCantidad()

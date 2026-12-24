@@ -28,13 +28,19 @@ public:
     // Para las pruebas
     QLineEdit* campoPropio(const QString& nombreDeColumna) const;
 
+protected:
+    void showEvent(QShowEvent* evento) override;                      // tamaño al abrir, según la pantalla
+    bool eventFilter(QObject* objeto, QEvent* evento) override;       // la rueda del mouse sobre los campos
+
 private:
+    void ajustarTamano();
+    void mostrar(QWidget* campo);     // lo trae a la vista y le da el foco
     void armarColumnas(const QList<Columna>& columnas, const Producto* producto);
     void agregarFila(const QString& presentacion = QString(), const QString& precio = QString());
     void filaNueva();
     void quitarFila();
     bool leerPrecios(QList<Precio>* precios, QString* error) const;
-    bool leerPropias(QHash<QString, QString>* extra, QString* error) const;
+    bool leerPropias(QHash<QString, QString>* extra, QString* error, QWidget** conError = nullptr) const;
 
     struct CampoPropio {
         Columna columna;

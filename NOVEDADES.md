@@ -3,6 +3,15 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.15.1 (24/12/2026)
+- «Nuevo producto» y «Editar producto» ahora entran en pantallas chicas aunque hayas agregado muchas columnas: los
+  campos se desplazan con la rueda del mouse, y Aceptar y Cancelar quedan siempre a la vista.
+- Al desplazarte, la rueda no cambia la cantidad, el stock mínimo, la fecha, la categoría ni el proveedor.
+- Si falta el nombre o hay un dato mal escrito, después del aviso la ventana te lleva a ese campo.
+- Solo cambia la PC: el celular sigue igual (se pueden actualizar por separado).
+- [Sebastián] La ventana pedía 594 px de alto más 37 por cada columna propia: desde la quinta no entraba en 768. Lo
+  encontró el robot probador. Con dos columnas propias o menos, en 1366x768 se ve igual que antes.
+
 ## 2.15.0 (24/12/2026)
 - En «Pendientes» ahora se ve todo lo que se llevó cada cliente, un producto por renglón, con cantidad y precio.
 - Nuevo: cobrar un solo producto. En la PC, elegilo en la lista (con Ctrl, varios) y tocá «Cobrar solo este
