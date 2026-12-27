@@ -10,8 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
+      # noto-fonts: sin ninguna letra instalada, la ventana sale más ancha y fallan las pruebas que miden columnas
       - name: Dependencias
-        run: pacman -Syu --noconfirm --needed git cmake ninja gcc qt6-base qt6-declarative qt6-svg zlib
+        run: pacman -Syu --noconfirm --needed git cmake ninja gcc qt6-base qt6-declarative qt6-svg zlib noto-fonts
       - uses: actions/checkout@v4
       - name: Compilar
         run: |
