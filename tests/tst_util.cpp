@@ -173,6 +173,21 @@ private slots:
         QVERIFY(productoCoincide(b, "celusal sal"));                  // junto con las otras palabras
         QVERIFY(productoCoincide(b, "2026-11-01"));                   // (una fecha entera; «2026-11» sería un rango de precios)
     }
+
+    void elRitmoYElPedido()
+    {
+        QCOMPARE(textoRitmo(0, 0), QString("sin ventas"));
+        QCOMPARE(textoRitmo(28, 56), QString("4 por semana"));        // 3,5
+        QCOMPARE(textoRitmo(9, 56), QString("1 por semana"));
+        QCOMPARE(textoRitmo(7, 56), QString("1 por semana"));         // 0,875
+        QCOMPARE(textoRitmo(2, 56), QString("1 cada 4 semanas"));
+        QCOMPARE(textoRitmo(1, 56), QString("1 cada 8 semanas"));
+        QCOMPARE(textoRitmo(6, 15), QString("3 por semana"));
+        QCOMPARE(textoPedido({{"Avena x 500 g", 3}, {"Sal", 0}, {" Nuez  mariposa ", 12}}),
+                 QString("Hola, te paso el pedido:\n• 3 × Avena x 500 g\n• 12 × Nuez mariposa"));
+        QCOMPARE(textoPedido({{"Sal", 0}}), QString());
+        QCOMPARE(textoPedido({}), QString());
+    }
 };
 
 QTEST_MAIN(TstUtil)

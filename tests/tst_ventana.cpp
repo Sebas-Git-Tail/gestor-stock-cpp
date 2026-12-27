@@ -4,6 +4,7 @@
 #include "dialogoproducto.h"
 #include "dialogoreportes.h"
 #include "dialogohistorial.h"
+#include "dialogocompras.h"
 #include "dialogopendientes.h"
 #include "dialogosincronizacion.h"
 #include "portapapeles.h"
@@ -1686,6 +1687,87 @@ private slots:
         precio->selectAll();
         QTest::keyClicks(precio, "1500");                                            // se sigue pudiendo cambiar
         QCOMPARE(precio->value(), 1500.0);
+    }
+
+    // 2.16.0: el pedido de cada proveedor, para copiar
+    void queComprarPorProveedor()
+    {
+        const auto poner = [this](int n, const QString& proveedor, int minimo) {
+            Producto p = *stock_->obtener(id(n));
+            p.proveedor = proveedor;
+            p.stockMinimo = minimo;
+            QVERIFY(stock_->actualizar(p).ok);
+        };
+        {
+            DialogoCompras d(*stock_, ajustes_.get());
+            QCOMPARE(d.proveedores()->count(), 0);
+            QVERIFY(d.textoResumen().contains("no hace falta pedir nada") && d.textoResumen().contains("2 semanas"));
+            QVERIFY(!d.findChild<QPushButton*>("btnCopiar")->isEnabled());
+        }
+        poner(0, "Titán", 11);                                                       // hay 10: pide 2
+        poner(1, "Titán", 0);
+        poner(2, "", 12);                                                            // hay 12: pide 1
+        QVERIFY(stock_->registrarOperacion(TipoOperacion::Venta, {{id(1), 11, QString(), 100}}).ok);   // se llevaron todo: pide 11
+        QCOMPARE(stock_->queComprar(2).size(), 3);
+
+        // Se abre con el botón de arriba
+        auto w = abrir();
+        QToolButton* boton = nullptr;
+        for (QToolButton* b : w->findChildren<QToolButton*>()) if (b->text() == "Qué comprar") boton = b;
+        QVERIFY(boton);
+        bool abierto = false;
+        {
+            Conductor c([&](QWidget* v) { if (auto* d = qobject_cast<DialogoCompras*>(v)) { abierto = true; d->reject(); } });
+            boton->click();
+        }
+        QVERIFY(abierto);
+
+        DialogoCompras d(*stock_, ajustes_.get());
+        d.show();
+        auto* copiar = d.findChild<QPushButton*>("btnCopiar");
+        auto* estado = d.findChild<QLabel*>("labelEstado");
+        auto* tabla = d.findChild<QTableWidget*>("tablaProductos");
+        QCOMPARE(d.proveedores()->count(), 2);
+        QCOMPARE(d.proveedores()->item(0)->text(), QString("Titán (2)"));
+        QCOMPARE(d.proveedores()->item(1)->text(), QString("Sin proveedor (1)"));
+        QCOMPARE(tabla->item(0, 2)->text(), QString("10 (mín. 11)"));
+        QCOMPARE(tabla->item(1, 1)->text(), QString("6 por semana"));                // 11 en 14 días
+        QCOMPARE(d.spinPedir(0)->value(), 2);
+        QCOMPARE(d.spinPedir(1)->value(), 11);
+
+        d.spinPedir(1)->setValue(24);                                                // un cajón
+        copiar->click();
+        QCOMPARE(QApplication::clipboard()->text(), QString("Hola, te paso el pedido:\n• 2 × Producto 000\n• 24 × Producto 001"));
+        QVERIFY(estado->text().contains("WhatsApp") && !d.proveedores()->item(0)->icon().isNull());
+        d.proveedores()->setCurrentRow(1);
+        QCOMPARE(tabla->rowCount(), 1);
+        QVERIFY(estado->text().isEmpty());
+        d.spinPedir(0)->setValue(0);                                                 // esto no: no queda nada para copiar
+        QCOMPARE(d.proveedores()->item(1)->text(), QString("Sin proveedor (0)"));
+        QVERIFY(!copiar->isEnabled());
+        auto* campo = d.spinPedir(0)->findChild<QLineEdit*>();
+        QTest::mouseClick(campo, Qt::LeftButton, {}, QPoint(campo->width() - 4, campo->height() / 2));
+        QTest::keyClicks(campo, "24");                                               // con un clic se escribe encima del 0
+        QCOMPARE(d.spinPedir(0)->value(), 24);
+        QVERIFY(copiar->isEnabled());
+        d.proveedores()->setCurrentRow(0);
+        QCOMPARE(d.spinPedir(1)->value(), 24);                                       // lo corregido queda
+        d.spinPedir(0)->setValue(3);
+        QVERIFY(estado->text().isEmpty() && d.proveedores()->item(0)->icon().isNull());   // lo copiado ya no es esto
+
+        // La rueda no cambia una cantidad sin querer
+        ruedaAbajo(d.spinPedir(0));
+        QCOMPARE(d.spinPedir(0)->value(), 3);
+
+        // Para más tiempo: vuelve a hacer la cuenta, respeta lo corregido y lo recuerda
+        auto* semanas = d.findChild<QComboBox*>("comboSemanas");
+        QCOMPARE(semanas->currentText(), QString("2 semanas"));
+        semanas->setCurrentIndex(semanas->findText("1 mes"));
+        QCOMPARE(d.proveedores()->currentRow(), 0);
+        QCOMPARE(d.spinPedir(1)->value(), 24);
+        DialogoCompras otra(*stock_, ajustes_.get());
+        QCOMPARE(otra.findChild<QComboBox*>("comboSemanas")->currentText(), QString("1 mes"));
+        QCOMPARE(otra.spinPedir(1)->value(), 22);
     }
 };
 

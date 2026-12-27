@@ -9,8 +9,10 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
+#include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
+#include <tuple>
 
 using namespace dbi;
 
@@ -572,6 +574,98 @@ QList<Alerta> Stock::alertas(int diasVencimiento, const QDate& hoy) const
                                               : QStringLiteral("vence en %1 días").arg(dias)});
             }
         }
+    } catch (const std::exception&) {
+    }
+    return lista;
+}
+
+// ====================================================================== qué comprar
+
+// Cuánto se vende por semana sale de los últimos DIAS_VENTAS_PEDIDO días, pero contando solo los que el producto tuvo
+// stock (o se vendió): si estuvo tres semanas agotado, esas semanas no dicen que no se venda. Para saberlo se
+// deshacen los movimientos día por día desde hoy. Lo anulado no cuenta para nada, como si no hubiera pasado.
+// Todo con enteros: el celular (Stock.kt) tiene que dar lo mismo.
+QList<ProductoAPedir> Stock::queComprar(int semanas, const QDate& hoy) const
+{
+    QList<ProductoAPedir> lista;
+    semanas = std::clamp(semanas, 1, 26);
+    try {
+        const bool conMinimo = columnaActiva(CLAVE_STOCK_MIN), conProveedor = columnaActiva(CLAVE_PROVEEDOR);
+        const QString desde = hoy.addDays(1 - DIAS_VENTAS_PEDIDO).toString(Qt::ISODate), hasta = hoy.toString(Qt::ISODate);
+
+        // Se cuenta el día en que salió del stock, también si quedó pendiente de cobro
+        QHash<QString, QHash<QString, int>> ventas;          // producto -> día -> unidades
+        QSqlQuery v = consulta(db_,
+            "SELECT i.producto_uuid, substr(o.fecha, 1, 10), SUM(i.cantidad) FROM operacion_items i "
+            "JOIN operaciones o ON o.id = i.operacion_id WHERE o.tipo = 'venta' AND o.anulada = '' "
+            "AND substr(o.fecha, 1, 10) BETWEEN ? AND ? GROUP BY 1, 2", {desde, hasta});
+        while (v.next()) ventas[v.value(0).toString()].insert(v.value(1).toString(), v.value(2).toInt());
+
+        QHash<QString, QMap<QString, qint64>> movimientos;   // producto -> día -> cuánto subió o bajó
+        QSqlQuery m = consulta(db_,
+            "SELECT producto_uuid, substr(fecha, 1, 10), SUM(n) FROM ("
+            "SELECT producto_uuid, fecha, delta AS n FROM ajustes_stock WHERE uuid NOT LIKE 'anul-%' "
+            "UNION ALL SELECT i.producto_uuid, o.fecha, CASE o.tipo WHEN 'compra' THEN i.cantidad ELSE -i.cantidad END "
+            "FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id WHERE o.anulada = '') GROUP BY 1, 2");
+        while (m.next()) movimientos[m.value(0).toString()].insert(m.value(1).toString(), m.value(2).toLongLong());
+
+        // «Molinos» y «MOLINOS» son el mismo proveedor: se escribe de una sola forma, siempre la misma
+        QHash<QString, QString> escrito;
+        QSqlQuery q = consulta(db_, "SELECT id, uuid, nombre, proveedor, cantidad, stock_minimo FROM productos WHERE borrado = 0");
+        while (q.next()) {
+            const QString uuid = q.value(1).toString();
+            ProductoAPedir p;
+            p.productoId = q.value(0).toLongLong();
+            p.nombre = q.value(2).toString();
+            if (conProveedor) p.proveedor = q.value(3).toString().simplified();
+            QString& nombre = escrito[normalizarBusqueda(p.proveedor)];
+            if (nombre.isEmpty() || p.proveedor < nombre) nombre = p.proveedor;
+            p.quedan = q.value(4).toInt();
+            if (conMinimo) p.minimo = qMax(0, q.value(5).toInt());
+
+            qint64 hacenFalta = 0;
+            const QHash<QString, int> suyas = ventas.value(uuid);
+            if (!suyas.isEmpty()) {
+                const QMap<QString, qint64> movidos = movimientos.value(uuid);
+                qint64 habia = p.quedan;                     // al terminar cada día, desde hoy para atrás
+                for (int i = 0; i < DIAS_VENTAS_PEDIDO; ++i) {
+                    const QString dia = hoy.addDays(-i).toString(Qt::ISODate);
+                    if (!movidos.isEmpty() && dia < movidos.firstKey()) break;      // todavía no lo tenía
+                    const int vendidas = suyas.value(dia);
+                    p.vendidas += vendidas;
+                    if (habia > 0 || vendidas > 0) ++p.dias;
+                    habia -= movidos.value(dia);
+                }
+                p.dias = qMax(p.dias, DIAS_MINIMOS_PEDIDO);
+                hacenFalta = (qint64(p.vendidas) * semanas * 7 + p.dias - 1) / p.dias;     // para arriba
+            }
+            if (p.minimo > 0) hacenFalta = qMax<qint64>(hacenFalta, qint64(p.minimo) + 1); // con el mínimo justo ya avisa
+            if (hacenFalta <= p.quedan) continue;
+            p.pedir = int(qMin<qint64>(hacenFalta - p.quedan, 99999));
+            lista.append(p);
+        }
+
+        // Los que se consiguen en dos lados («SOL/LUNA», «SOL - LUNA», «SOL o LUNA») van con el primero, pero
+        // solo si ese también está escrito solo en otro producto. Con el guion pegado tienen que existir los dos:
+        // «SOL-LUNA» son dos, «Juan-Carlos» es uno aunque haya un «Juan»
+        static const QRegularExpression separador(QStringLiteral(" ?[/-] ?| [oO] "));
+        for (ProductoAPedir& p : lista) {
+            const QString entero = p.proveedor;
+            p.proveedor = escrito.value(normalizarBusqueda(entero));
+            for (auto cortes = separador.globalMatch(entero); cortes.hasNext();) {
+                const auto corte = cortes.next();
+                const QString primero = normalizarBusqueda(entero.left(corte.capturedStart())), otro = entero.mid(corte.capturedEnd());
+                if (primero.isEmpty() || !escrito.contains(primero)) continue;
+                if (corte.capturedView() == u"-" && !escrito.contains(normalizarBusqueda(otro))) continue;
+                p.proveedor = escrito.value(primero);
+                p.otroProveedor = otro;
+                break;
+            }
+        }
+        const auto clave = [](const ProductoAPedir& p) {
+            return std::make_tuple(p.proveedor.isEmpty(), normalizarBusqueda(p.proveedor), normalizarBusqueda(p.nombre), p.nombre, p.productoId);
+        };
+        std::sort(lista.begin(), lista.end(), [&](const ProductoAPedir& a, const ProductoAPedir& b) { return clave(a) < clave(b); });
     } catch (const std::exception&) {
     }
     return lista;

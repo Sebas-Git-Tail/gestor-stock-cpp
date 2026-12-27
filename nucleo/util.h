@@ -45,6 +45,11 @@ std::optional<FiltroPrecio> interpretarFiltroPrecio(const QString& token);
 bool productoCoincide(const Producto& p, const QString& consulta);
 QList<Producto> filtrarProductos(const QList<Producto>& todos, const QString& consulta);
 
+// ---- qué comprar
+QString textoRitmo(int vendidas, int dias);                 // "3 por semana", "1 cada 4 semanas", "sin ventas"
+// El pedido para pegar en WhatsApp, con cada producto y cuántos (los que tienen 0 no van). Vacío si no queda ninguno
+QString textoPedido(const QList<QPair<QString, int>>& productos);
+
 // ---- exportar (la PC y el celular)
 QString campoCsv(const QString& s);                         // entre comillas si tiene ; " o un salto de línea
 // La lista en CSV para Excel/LibreOffice: separado con «;», en UTF-8 con BOM (para que respete las tildes),

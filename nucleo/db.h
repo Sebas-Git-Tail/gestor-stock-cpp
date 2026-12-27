@@ -102,6 +102,11 @@ public:
     // ---- reportes y avisos
     Reporte reporte(const QDate& desde, const QDate& hasta) const;     // ventas, compras y ganancia del período
     QList<Alerta> alertas(int diasVencimiento = 30, const QDate& hoy = QDate::currentDate()) const;
+    // Qué pedirle a cada proveedor (2.16.0) para que lo que se vende alcance esas semanas y nada quede en su stock
+    // mínimo. Ordenado por proveedor (los que no tienen, al final) y por nombre.
+    static constexpr int DIAS_VENTAS_PEDIDO = 56;                      // se miran las ventas de las últimas 8 semanas
+    static constexpr int DIAS_MINIMOS_PEDIDO = 14;                     // con menos días, una venta suelta parecería un montón
+    QList<ProductoAPedir> queComprar(int semanas, const QDate& hoy = QDate::currentDate()) const;
     double costoPromedio(qint64 productoId) const;                     // de las compras con costo; 0 si no hay
 
     // ---- importación desde Excel

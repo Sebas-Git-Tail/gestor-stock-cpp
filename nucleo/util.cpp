@@ -344,3 +344,22 @@ QByteArray csvDeProductos(const QList<Producto>& productos, const QList<Columna>
     }
     return QByteArrayLiteral("\xEF\xBB\xBF") + texto.toUtf8();
 }
+
+// ====================================================================== qué comprar
+
+QString textoRitmo(int vendidas, int dias)
+{
+    if (vendidas <= 0 || dias <= 0) return QStringLiteral("sin ventas");
+    const qint64 porSemana = qint64(vendidas) * 7;           // sobre «dias»; se redondea al más cercano
+    if (porSemana >= dias) return QStringLiteral("%1 por semana").arg((2 * porSemana + dias) / (2 * dias));
+    const qint64 semanas = (2 * dias + porSemana) / (2 * porSemana);
+    return semanas <= 1 ? QStringLiteral("1 por semana") : QStringLiteral("1 cada %1 semanas").arg(semanas);
+}
+
+QString textoPedido(const QList<QPair<QString, int>>& productos)
+{
+    QStringList renglones;
+    for (const auto& [nombre, cantidad] : productos)
+        if (cantidad > 0) renglones << QStringLiteral("• ") + QString::number(cantidad) + QStringLiteral(" × ") + nombre.simplified();
+    return renglones.isEmpty() ? QString() : QStringLiteral("Hola, te paso el pedido:\n") + renglones.join(QLatin1Char('\n'));
+}

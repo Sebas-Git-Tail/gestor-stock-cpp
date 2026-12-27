@@ -110,6 +110,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             "SELECT id, uuid, codigo, nombre, categoria, cantidad, stock_minimo, proveedor, vencimiento, medida_bolsa, notas FROM productos "
         private const val SELECT_COLUMNA = "SELECT id, uuid, clave, nombre, tipo, orden, visible FROM columnas "
 
+        private const val DIAS_VENTAS_PEDIDO = 56          // qué comprar: se miran las ventas de las últimas 8 semanas
+        private const val DIAS_MINIMOS_PEDIDO = 14         // con menos días, una venta suelta parecería un montón
         private fun ahora() = System.currentTimeMillis()
         private fun uuidNuevo() = UUID.randomUUID().toString()
 
@@ -1129,6 +1131,81 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         }
         return lista
     }
+
+    // ====================================================================== qué comprar
+
+    /**
+     * Qué pedirle a cada proveedor para que lo que se vende alcance esas [semanas] y nada quede en su stock mínimo.
+     * Ordenado por proveedor (los que no tienen, al final) y por nombre. La misma cuenta que Stock::queComprar de la
+     * PC (allá está explicada): ventas de las últimas 8 semanas, contando solo los días que el producto tuvo stock.
+     */
+    fun queComprar(semanas: Int, hoy: LocalDate = LocalDate.now()): List<ProductoAPedir> = try {
+        val conMinimo = columnaActiva(CLAVE_STOCK_MIN)
+        val conProveedor = columnaActiva(CLAVE_PROVEEDOR)
+        val ventas = HashMap<String, HashMap<String, Int>>()               // producto -> día -> unidades
+        db.consultar("SELECT i.producto_uuid, substr(o.fecha, 1, 10), SUM(i.cantidad) FROM operacion_items i " +
+            "JOIN operaciones o ON o.id = i.operacion_id WHERE o.tipo = 'venta' AND o.anulada = '' " +
+            "AND substr(o.fecha, 1, 10) BETWEEN ? AND ? GROUP BY 1, 2",
+            hoy.minusDays(DIAS_VENTAS_PEDIDO - 1L).toString(), hoy.toString()) { q ->
+            ventas.getOrPut(q.texto(0)) { HashMap() }[q.texto(1)] = q.entero(2).toInt()
+        }
+        val movimientos = HashMap<String, TreeMap<String, Long>>()         // producto -> día -> cuánto subió o bajó
+        db.consultar("SELECT producto_uuid, substr(fecha, 1, 10), SUM(n) FROM (" +
+            "SELECT producto_uuid, fecha, delta AS n FROM ajustes_stock WHERE uuid NOT LIKE 'anul-%' " +
+            "UNION ALL SELECT i.producto_uuid, o.fecha, CASE o.tipo WHEN 'compra' THEN i.cantidad ELSE -i.cantidad END " +
+            "FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id WHERE o.anulada = '') GROUP BY 1, 2") { q ->
+            movimientos.getOrPut(q.texto(0)) { TreeMap() }[q.texto(1)] = q.entero(2)
+        }
+        // «Molinos» y «MOLINOS» son el mismo proveedor: se escribe de una sola forma, siempre la misma
+        val escrito = HashMap<String, String>()
+        val lista = mutableListOf<ProductoAPedir>()
+        db.consultar("SELECT id, uuid, nombre, proveedor, cantidad, stock_minimo FROM productos WHERE borrado = 0") { q ->
+            val proveedor = if (conProveedor) q.texto(3).simplificado() else ""
+            escrito.merge(normalizarBusqueda(proveedor), proveedor) { a, b -> minOf(a, b) }
+            val quedan = q.entero(4).toInt()
+            val minimo = if (conMinimo) maxOf(0, q.entero(5).toInt()) else 0
+            var vendidas = 0
+            var dias = 0
+            var hacenFalta = 0L
+            val suyas = ventas[q.texto(1)]
+            if (suyas != null) {
+                val movidos = movimientos[q.texto(1)] ?: TreeMap()
+                var habia = quedan.toLong()                                // al terminar cada día, desde hoy para atrás
+                for (i in 0 until DIAS_VENTAS_PEDIDO) {
+                    val dia = hoy.minusDays(i.toLong()).toString()
+                    if (movidos.isNotEmpty() && dia < movidos.firstKey()) break       // todavía no lo tenía
+                    val n = suyas[dia] ?: 0
+                    vendidas += n
+                    if (habia > 0 || n > 0) dias++
+                    habia -= movidos[dia] ?: 0L
+                }
+                dias = maxOf(dias, DIAS_MINIMOS_PEDIDO)
+                hacenFalta = (vendidas.toLong() * semanas.coerceIn(1, 26) * 7 + dias - 1) / dias    // para arriba
+            }
+            if (minimo > 0) hacenFalta = maxOf(hacenFalta, minimo + 1L)    // con el mínimo justo ya avisa
+            if (hacenFalta > quedan)
+                lista += ProductoAPedir(q.entero(0), q.texto(2), proveedor, vendidas, dias, quedan, minimo,
+                    minOf(hacenFalta - quedan, 99999L).toInt())
+        }
+        // Los que se consiguen en dos lados («SOL/LUNA», «SOL - LUNA», «SOL o LUNA») van con el primero, pero
+        // solo si ese también está escrito solo en otro producto. Con el guion pegado tienen que existir los dos:
+        // «SOL-LUNA» son dos, «Juan-Carlos» es uno aunque haya un «Juan»
+        val separador = Regex(" ?[/-] ?| [oO] ")
+        lista.replaceAll { p ->
+            val entero = p.proveedor
+            val corte = separador.findAll(entero).firstOrNull {
+                val primero = normalizarBusqueda(entero.take(it.range.first))
+                primero.isNotEmpty() && primero in escrito &&
+                    (it.value != "-" || normalizarBusqueda(entero.substring(it.range.last + 1)) in escrito)
+            }
+            if (corte == null) p.copy(proveedor = escrito.getValue(normalizarBusqueda(entero)))
+            else p.copy(proveedor = escrito.getValue(normalizarBusqueda(entero.take(corte.range.first))),
+                otroProveedor = entero.substring(corte.range.last + 1))
+        }
+        lista.sortWith(compareBy({ it.proveedor.isEmpty() }, { normalizarBusqueda(it.proveedor) }, { normalizarBusqueda(it.nombre) },
+            { it.nombre }, { it.productoId }))
+        lista
+    } catch (_: Exception) { emptyList() }
 
     // ====================================================================== copias de seguridad
 

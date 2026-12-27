@@ -230,6 +230,23 @@ fun productoCoincide(p: Producto, consulta: String): Boolean {
 fun filtrarProductos(todos: List<Producto>, consulta: String) =
     if (consulta.isBlank()) todos else todos.filter { productoCoincide(it, consulta) }
 
+// ------------------------------------------------------------------ qué comprar
+
+/** "3 por semana", "1 cada 4 semanas" o "sin ventas" (como textoRitmo de la PC). */
+fun textoRitmo(vendidas: Int, dias: Int): String {
+    if (vendidas <= 0 || dias <= 0) return "sin ventas"
+    val porSemana = vendidas * 7L                          // sobre «dias»; se redondea al más cercano
+    if (porSemana >= dias) return "${(2 * porSemana + dias) / (2 * dias)} por semana"
+    val semanas = (2 * dias + porSemana) / (2 * porSemana)
+    return if (semanas <= 1) "1 por semana" else "1 cada $semanas semanas"
+}
+
+/** El pedido para mandar por WhatsApp; los que tienen 0 no van. Vacío si no queda ninguno. */
+fun textoPedido(productos: List<Pair<String, Int>>): String {
+    val renglones = productos.filter { it.second > 0 }.map { (nombre, cantidad) -> "• $cantidad × ${nombre.simplificado()}" }
+    return if (renglones.isEmpty()) "" else "Hola, te paso el pedido:\n" + renglones.joinToString("\n")
+}
+
 // ------------------------------------------------------------------ exportar
 
 fun campoCsv(s: String): String {

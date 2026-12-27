@@ -469,6 +469,52 @@ class CruzadaGestorTest {
         }
     }
 
+    // 2.16.0: con dos meses y medio de movimientos al azar, los dos piden lo mismo (y la cuenta no cambia la base)
+    @Test fun queComprarDaLoMismo() {
+        val azar = java.util.Random(2716)
+        val hoy = java.time.LocalDate.of(2026, 12, 26)
+        val ruta = dir.root.resolve("comprar.db").path
+        val s = stockEn(ruta)
+        val proveedores = listOf("Titán", "TITAN", "  Molinos ", "Ñandú", "", "Titán/Molinos", "ñandu O Titán", "molinos -Z", "Z/S", "Coca-Cola", "coca-cola/Titán", "Titán-Pérez", "Ñandú-Molinos")
+        val cantidades = HashMap<Long, Int>()
+        for (i in 0 until 120) {
+            val inicial = azar.nextInt(12)
+            val p = prod("Producto ${"áÁeñz"[i % 5]} $i", inicial).copy(proveedor = proveedores[azar.nextInt(proveedores.size)],
+                stockMinimo = if (azar.nextInt(6) == 0) 1 + azar.nextInt(5) else 0)
+            cantidades[s.crear(p).id] = inicial
+        }
+        val ids = cantidades.keys.sorted()
+        val fechas = mutableListOf<String>()
+        for (n in 75 downTo 0) repeat(azar.nextInt(9)) {                       // en orden: nunca se vende lo que no hay
+            val id = ids[azar.nextInt(ids.size)]
+            val hay = s.obtener(id)!!.cantidad
+            val venta = hay > 0 && azar.nextInt(5) != 0
+            val r = s.registrarOperacion(if (venta) TipoOperacion.Venta else TipoOperacion.Compra,
+                listOf(LineaOperacion(id, if (venta) 1 + azar.nextInt(minOf(hay, 5)) else 1 + azar.nextInt(8), "", 100.0)),
+                if (venta && azar.nextInt(6) == 0) DatosVenta(cliente = "Juana", pendiente = true) else DatosVenta())
+            assertTrue(r.error, r.ok)
+            fechas += "UPDATE operaciones SET fecha = '${hoy.minusDays(n.toLong())}T1${n % 10}:00:00' WHERE id = ${r.id}"
+            if (venta && azar.nextInt(10) == 0) assertTrue(s.anularOperacion(r.id).ok)
+        }
+        s.cerrar()
+        sqlCrudo(ruta, *fechas.toTypedArray(), "UPDATE ajustes_stock SET fecha = '${hoy.minusDays(80)}T09:00:00' WHERE uuid NOT LIKE 'anul-%'",
+            "UPDATE ajustes_stock SET fecha = '${hoy.minusDays(9)}T09:00:00' WHERE uuid NOT LIKE 'anul-%' AND id % 11 = 0 " +
+                "AND producto_uuid NOT IN (SELECT producto_uuid FROM operacion_items)")
+        val cel = stockEn(ruta)
+        val pc = Pc(ruta, conServidor = false)
+        for (semanas in listOf(1, 2, 4, 8)) {
+            pc.mandar("quecomprar $semanas $hoy")
+            val a = JSONArray(pc.esperar("QUECOMPRAR"))
+            val delCelular = cel.queComprar(semanas, hoy).map {
+                listOf(it.proveedor, it.nombre, textoRitmo(it.vendidas, it.dias), it.vendidas, it.dias, it.quedan, it.minimo, it.pedir, it.otroProveedor).joinToString("|")
+            }
+            assertTrue("$semanas: ${delCelular.size}", delCelular.size > 20)
+            assertEquals(7, delCelular.map { it.substringBefore('|') }.distinct().size)     // Titán, Molinos, Ñandú, Z/S, Coca-Cola, Titán-Pérez y sin proveedor
+            assertEquals("$semanas semanas", List(a.length()) { a.getString(it) }, delCelular)
+        }
+        cel.cerrar()
+    }
+
     // Uno de los dos recibió la venta pendiente con la 2.13 (sin entenderla) y se actualizó después
     @Test fun laPendienteSeCompletaEnElQueSeActualizaDespues() {
         fun comoLa213(ruta: String) = sqlCrudo(ruta, "ALTER TABLE operaciones DROP COLUMN pendiente", "ALTER TABLE operaciones DROP COLUMN cobrada")

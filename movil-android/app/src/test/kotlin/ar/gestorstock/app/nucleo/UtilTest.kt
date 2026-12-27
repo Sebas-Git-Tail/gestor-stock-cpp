@@ -164,6 +164,20 @@ class UtilTest {
             "A1;\"Avena; fina\";;;3;500 g: 4000 | 1500.5;;;0;;01/11/2026\n", csv)
     }
 
+    @Test fun elRitmoYElPedido() {
+        assertEquals("sin ventas", textoRitmo(0, 0))
+        assertEquals("4 por semana", textoRitmo(28, 56))               // 3,5
+        assertEquals("1 por semana", textoRitmo(9, 56))
+        assertEquals("1 por semana", textoRitmo(7, 56))                // 0,875
+        assertEquals("1 cada 4 semanas", textoRitmo(2, 56))
+        assertEquals("1 cada 8 semanas", textoRitmo(1, 56))
+        assertEquals("3 por semana", textoRitmo(6, 15))
+        assertEquals("Hola, te paso el pedido:\n• 3 × Avena x 500 g\n• 12 × Nuez mariposa",
+            textoPedido(listOf("Avena x 500 g" to 3, "Sal" to 0, " Nuez  mariposa " to 12)))
+        assertEquals("", textoPedido(listOf("Sal" to 0)))
+        assertEquals("", textoPedido(emptyList()))
+    }
+
     @Test fun redondeaComoStdRound() {
         assertEquals(2.0, redondearComoC(1.5), 0.0)
         assertEquals(3.0, redondearComoC(2.5), 0.0)

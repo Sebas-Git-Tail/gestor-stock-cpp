@@ -244,6 +244,19 @@ struct Reporte {
     QList<ProductoVendido> masVendidos;           // los 10 con más unidades
 };
 
+// Un producto que conviene pedir (2.16.0, ver Stock::queComprar)
+struct ProductoAPedir {
+    qint64 productoId = 0;
+    QString nombre;
+    QString proveedor;               // vacío = no tiene (o se quitó la columna)
+    QString otroProveedor;           // «SOL/LUNA» va con SOL y acá queda LUNA
+    int vendidas = 0;                // en los últimos DIAS_VENTAS_PEDIDO días
+    int dias = 0;                    // en cuántos días se vendieron: solo cuentan los que tuvo stock
+    int quedan = 0;
+    int minimo = 0;                  // stock mínimo (0 = sin mínimo)
+    int pedir = 0;
+};
+
 // Avisos: poco stock, vencido o por vencer (ver Stock::alertas)
 struct Alerta {
     enum class Tipo { StockBajo, Vencido, PorVencer };

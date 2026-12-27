@@ -2,7 +2,7 @@
 //   codigo | resumen | lista | cambios | pares | olvidar | salir
 //   crear {json producto} | actualizar {json producto} | eliminar id | fijar id n | ajustar id d
 //   operar venta|compra [{"id":..,"c":..,"pr":..,"p":..}] {json datos} | anular id | cobrar id medio | cobrarparte id 0,2 recargo medio
-//   reporte desde hasta
+//   reporte desde hasta | quecomprar semanas AAAA-MM-DD
 //   columna nombre tipo | renombrar id nombre | quitarColumna id | moverColumna id pos
 // Respuestas: PUERTO n | CODIGO n | OK [id] | NO texto | RESUMEN json | LISTA json | CAMBIOS json | PARES n | REPORTE ventas cantidad unidades
 //             EMPAREJADO nombre | SINCRONIZADO r e | FALLO texto
@@ -151,6 +151,13 @@ int main(int argc, char* argv[])
         else if (c == u"reporte") {
             const Reporte r = stock.reporte(QDate::fromString(p.value(0), Qt::ISODate), QDate::fromString(p.value(1), Qt::ISODate));
             decir(QStringLiteral("REPORTE %1 %2 %3").arg(QString::number(r.ventas, 'f', 2)).arg(r.cantidadVentas).arg(r.unidadesVendidas));
+        }
+        else if (c == u"quecomprar") {
+            QJsonArray a;
+            for (const ProductoAPedir& x : stock.queComprar(p.value(0).toInt(), QDate::fromString(p.value(1), Qt::ISODate)))
+                a << QStringList{x.proveedor, x.nombre, textoRitmo(x.vendidas, x.dias), QString::number(x.vendidas), QString::number(x.dias),
+                                 QString::number(x.quedan), QString::number(x.minimo), QString::number(x.pedir), x.otroProveedor}.join(u'|');
+            decir("QUECOMPRAR " + json(a));
         }
         else if (c == u"columna") {
             const QString tipo = p.value(0);

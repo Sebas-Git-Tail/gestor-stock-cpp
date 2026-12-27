@@ -63,6 +63,7 @@ public slots:
     void abrirSincronizacion();   // ventana para emparejar el celular
     void abrirReportes(bool avisos = false);   // ventas, ganancia y avisos de stock y vencimientos
     void historial();             // ventas y compras hechas, con su detalle; se pueden anular
+    void queComprar();            // el pedido de cada proveedor, listo para copiar
     void pendientes();            // ventas pendientes de cobro, por cliente; ahí se cobran
     void actualizarAvisos();      // el aviso arriba de la tabla («⚠ 3 avisos: …»)
     void copiar();                // Ctrl+C: los renglones seleccionados al portapapeles

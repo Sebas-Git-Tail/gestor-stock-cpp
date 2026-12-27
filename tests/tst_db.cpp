@@ -1178,6 +1178,100 @@ private slots:
         QVERIFY(s.abierta());
         QCOMPARE(s.operaciones().size(), 4);
     }
+
+    // 2.16.0: qué pedirle a cada proveedor. Un guion por producto; «hoy» es fijo y las fechas se corren a mano.
+    void queComprarSegunLoVendido()
+    {
+        QTemporaryDir dir;
+        const QString ruta = dir.filePath("comprar.db");
+        const QDate hoy(2026, 12, 26);
+        Stock s(ruta);
+        const auto sql = [&ruta](const QString& sentencia) {
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "fechas");
+                db.setDatabaseName(ruta);
+                QVERIFY(db.open());
+                QSqlQuery q(db);
+                QVERIFY2(q.exec(sentencia), qPrintable(q.lastError().text()));
+                db.close();
+            }
+            QSqlDatabase::removeDatabase("fechas");
+        };
+        const auto crear = [&](const char* nombre, int cantidad, const char* proveedor, int minimo, int hace) {
+            Producto p = producto(QString::fromUtf8(nombre), cantidad, {});
+            p.proveedor = QString::fromUtf8(proveedor);
+            p.stockMinimo = minimo;
+            const qint64 id = s.crear(p).id;
+            sql(QStringLiteral("UPDATE ajustes_stock SET fecha = '%1T09:00:00' WHERE producto_uuid = '%2'")
+                    .arg(hoy.addDays(-hace).toString(Qt::ISODate), s.obtener(id)->uuid));
+            return id;
+        };
+        const auto vender = [&](qint64 id, int cantidad, int hace, bool pendiente = false) {
+            DatosVenta d;
+            d.pendiente = pendiente;
+            d.cliente = pendiente ? "Juana" : "";
+            const auto r = s.registrarOperacion(TipoOperacion::Venta, {{id, cantidad, QString(), 100}}, d);
+            QVERIFY2(r.ok, qPrintable(r.error));
+            sql(QStringLiteral("UPDATE operaciones SET fecha = '%1T10:00:00' WHERE id = %2").arg(hoy.addDays(-hace).toString(Qt::ISODate)).arg(r.id));
+        };
+        const auto pedido = [&](int semanas) {
+            QStringList l;
+            for (const ProductoAPedir& p : s.queComprar(semanas, hoy))
+                l << QStringLiteral("%1/%2: %3 en %4, quedan %5, pedir %6").arg(p.proveedor, p.nombre).arg(p.vendidas).arg(p.dias).arg(p.quedan).arg(p.pedir);
+            return l;
+        };
+        QVERIFY(s.queComprar(2, hoy).isEmpty());
+        {
+            // En dos lados: va con el primero, si ese existe solo
+            Stock dos(":memory:");
+            for (const char* prov : {"SOL", "Sol/Luna", "sol o Titán", "SOL - Z", "Z/S", "Coca-Cola", "Coca-Cola/Sol", "Juan", "Juan-Carlos", "Juan-Sol"}) {
+                Producto p = producto(QString::fromUtf8(prov), 0, {});
+                p.proveedor = QString::fromUtf8(prov);
+                p.stockMinimo = 1;
+                QVERIFY(dos.crear(p).ok);
+            }
+            QStringList l;
+            for (const ProductoAPedir& p : dos.queComprar(2)) l << p.nombre + " > " + p.proveedor + " > " + p.otroProveedor;
+            QCOMPARE(l, (QStringList{"Coca-Cola > Coca-Cola > ", "Coca-Cola/Sol > Coca-Cola > Sol", "Juan > Juan > ",
+                                     "Juan-Sol > Juan > Sol", "Juan-Carlos > Juan-Carlos > ", "SOL > SOL > ", "SOL - Z > SOL > Z", "sol o Titán > SOL > Titán",
+                                     "Sol/Luna > SOL > Luna", "Z/S > Z/S > "}));
+        }
+
+        const qint64 avena = crear("Avena", 40, "Molinos", 0, 90);     // 28 en 8 semanas: 3,5 por semana
+        vender(avena, 16, 10);
+        vender(avena, 12, 40);
+        vender(avena, 1, 56);                                          // hace justo 8 semanas: ya no cuenta
+        const qint64 mani = crear("Maní", 6, " MOLINOS ", 0, 90);      // se agotó hace 41 días: se vendía seguido
+        vender(mani, 6, 41);
+        crear("Sal", 3, "", 3, 90);                                    // sin ventas, pero en su mínimo
+        crear("Yerba", 0, "Molinos", 0, 90);                           // ni ventas ni mínimo: no se pide
+        const qint64 nuez = crear("Nuez", 2, "Andes", 0, 3);           // recién llegada: no se cuenta como 5 por semana
+        vender(nuez, 1, 2);
+        vender(nuez, 1, 0, true);                                      // pendiente de cobro: igual salió del stock
+        const qint64 pasas = crear("Pasas", 5, "Andes", 0, 90);
+        vender(pasas, 5, 5);
+        for (const Operacion& o : s.operaciones())
+            if (!o.estaAnulada() && o.items.first().nombre == "Pasas") QVERIFY(s.anularOperacion(o.id).ok);
+        const qint64 borrado = crear("Borrado", 5, "Andes", 0, 90);
+        vender(borrado, 5, 5);
+        QVERIFY(s.eliminar(borrado).ok);
+
+        QCOMPARE(pedido(2), (QStringList{"Andes/Nuez: 2 en 14, quedan 0, pedir 2",
+                                         "MOLINOS/Maní: 6 en 15, quedan 0, pedir 6",
+                                         "/Sal: 0 en 0, quedan 3, pedir 1"}));
+        QCOMPARE(pedido(4), (QStringList{"Andes/Nuez: 2 en 14, quedan 0, pedir 4",
+                                         "MOLINOS/Avena: 28 en 56, quedan 11, pedir 3",
+                                         "MOLINOS/Maní: 6 en 15, quedan 0, pedir 12",
+                                         "/Sal: 0 en 0, quedan 3, pedir 1"}));
+        // Llega la mercadería: deja de pedirla
+        QVERIFY(s.registrarOperacion(TipoOperacion::Compra, {{nuez, 4, QString(), 0}, {mani, 12, QString(), 0}}).ok);
+        QCOMPARE(pedido(2), (QStringList{"/Sal: 0 en 0, quedan 3, pedir 1"}));
+        // Sin esas columnas no hay mínimos ni proveedores
+        QVERIFY(s.eliminarColumna(s.columnaPorClave(CLAVE_PROVEEDOR)->id).ok);
+        QCOMPARE(pedido(4), (QStringList{"/Avena: 28 en 56, quedan 11, pedir 3", "/Sal: 0 en 0, quedan 3, pedir 1"}));
+        QVERIFY(s.eliminarColumna(s.columnaPorClave(CLAVE_STOCK_MIN)->id).ok);
+        QCOMPARE(pedido(2), QStringList());
+    }
 };
 
 QTEST_MAIN(TstDb)

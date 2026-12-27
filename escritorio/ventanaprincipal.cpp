@@ -5,6 +5,7 @@
 #include "dialogoproducto.h"
 #include "dialogoreportes.h"
 #include "dialogohistorial.h"
+#include "dialogocompras.h"
 #include "dialogopendientes.h"
 #include "dialogosincronizacion.h"
 #include "importarexcel.h"
@@ -180,6 +181,7 @@ void VentanaPrincipal::conectar()
     connect(ui->actionReportes, &QAction::triggered, this, [this] { abrirReportes(false); });
     connect(ui->actionHistorial, &QAction::triggered, this, &VentanaPrincipal::historial);
     connect(ui->actionPendientes, &QAction::triggered, this, &VentanaPrincipal::pendientes);
+    connect(ui->actionQueComprar, &QAction::triggered, this, &VentanaPrincipal::queComprar);
     connect(ui->labelAvisos, &QLabel::linkActivated, this, [this] { abrirReportes(true); });
     ui->tablaProductos->installEventFilter(this);   // Ctrl+C y Ctrl+V cuando la tabla tiene el foco
 
@@ -376,9 +378,9 @@ void VentanaPrincipal::refrescar()
         }
 
         const bool bajo = conMinimo && p.stockMinimo > 0 && p.cantidad <= p.stockMinimo;
-        static const ColoresFila vencido = colorFila(tema::Estado::Error, 0.30);
-        static const ColoresFila porVencerColor = colorFila(tema::Estado::Aviso, 0.22);
-        static const ColoresFila stockBajo = colorFila(tema::Estado::Error, 0.14);
+        const ColoresFila vencido = colorFila(tema::Estado::Error, 0.30);
+        const ColoresFila porVencerColor = colorFila(tema::Estado::Aviso, 0.22);
+        const ColoresFila stockBajo = colorFila(tema::Estado::Error, 0.14);
         const ColoresFila* colores = nullptr;
         if (estado == EstadoVencimiento::Vencido) {
             ++vencidos;
@@ -610,6 +612,7 @@ void VentanaPrincipal::armarEstilo()
     botonBarra(ui->actionReportes, QStringLiteral("grafico"));
     botonBarra(ui->actionHistorial, QStringLiteral("reloj"));
     btnPendientes_ = botonBarra(ui->actionPendientes, QStringLiteral("dinero"));
+    botonBarra(ui->actionQueComprar, QStringLiteral("compra"));
     botonBarra(ui->actionSincronizar, QStringLiteral("sincronizar"));
     botonBarra(ui->actionColumnas, QStringLiteral("columnas"));
     ui->actionImportar->setIcon(tema::icono(QStringLiteral("subir")));
@@ -1065,6 +1068,11 @@ void VentanaPrincipal::pendientes()
     DialogoPendientes dialogo(*stock_, this);
     dialogo.exec();
     refrescar();                                  // el número del botón y, si se anuló algo, el stock
+}
+
+void VentanaPrincipal::queComprar()
+{
+    DialogoCompras(*stock_, ajustes_, this).exec();
 }
 
 void VentanaPrincipal::actualizarPendientes()

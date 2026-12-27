@@ -3,6 +3,19 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.16.0 (27/12/2026)
+- Nuevo: «Qué comprar» (en la PC, arriba; en el celular, en el menú). Mira cuánto se vendió de cada producto en las
+  últimas 8 semanas y cuánto queda, y arma el pedido de cada proveedor.
+- Se elige para cuánto tiempo tiene que alcanzar (de 1 semana a 2 meses) y se pueden corregir las cantidades.
+- En la PC, «Copiar pedido» lo deja listo para pegar en WhatsApp. En el celular también se puede mandar directo.
+- Si un producto estuvo agotado, esos días no se cuentan: no lo toma como que no se vende.
+- Los productos con dos proveedores, como «Juan/Pedro», van en el pedido del primero y al lado dice el otro.
+- El pedido no cambia el stock: cuando llega la mercadería, cargá la compra como siempre.
+- En la PC, al pasar de modo oscuro a claro, las filas con poco stock, vencidas o por vencer cambian bien de color.
+- La PC y el celular se pueden actualizar por separado.
+- [Sebastián] Sin cambios en la base ni en la sincronización. La cuenta: vendidas × días pedidos / días con stock (mínimo
+  14), para arriba; con stock mínimo, siempre uno más que el mínimo. Arranca en 2 semanas.
+
 ## 2.15.1 (24/12/2026)
 - «Nuevo producto» y «Editar producto» ahora entran en pantallas chicas aunque hayas agregado muchas columnas: los
   campos se desplazan con la rueda del mouse, y Aceptar y Cancelar quedan siempre a la vista.

@@ -156,6 +156,13 @@ data class Reporte(
     var masVendidos: List<ProductoVendido> = emptyList(),
 )
 
+/**
+ * Un producto que conviene pedir (ver Stock.queComprar). [dias]: en cuántos se vendieron, contando solo los que tuvo stock.
+ * [otroProveedor]: «SOL/LUNA» va con SOL y acá queda LUNA.
+ */
+data class ProductoAPedir(val productoId: Long, val nombre: String, val proveedor: String, val vendidas: Int, val dias: Int,
+                          val quedan: Int, val minimo: Int, val pedir: Int, val otroProveedor: String = "")
+
 data class Alerta(val tipo: Tipo, val productoId: Long, val nombre: String, val detalle: String) {
     enum class Tipo { StockBajo, Vencido, PorVencer }
 }

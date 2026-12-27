@@ -13,6 +13,7 @@ add_library(gsescritorio STATIC
     dialogoreportes.h dialogoreportes.cpp dialogo_reportes.ui
     dialogohistorial.h dialogohistorial.cpp dialogo_historial.ui
     dialogopendientes.h dialogopendientes.cpp dialogo_pendientes.ui
+    dialogocompras.h dialogocompras.cpp dialogo_compras.ui
     ventanaprincipal.h ventanaprincipal.cpp main.ui
 )
 target_include_directories(gsescritorio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

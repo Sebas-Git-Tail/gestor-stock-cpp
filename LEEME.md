@@ -34,6 +34,7 @@ guardada en la base (tablas `operaciones` y `operacion_items`) con fecha y total
 ## Versión 2.10.0
 | Pedido | Cómo quedó |
 |---|---|
+| Qué comprar (2.16.0) | Botón **Qué comprar** (PC) / menú → Qué comprar (celular): el pedido de cada proveedor, para copiar o mandar. `Stock::queComprar(semanas)`: ventas de las últimas 8 semanas contando solo los días con stock (reconstruidos deshaciendo los movimientos), y el stock mínimo como piso. «A/B» va con A si A existe solo. No guarda nada en la base |
 | Ventas pendientes de cobro (2.14.0) | «Queda pendiente de cobro» en la venta; se cobran en el botón **Pendientes** (PC) / menú → Pendientes de cobro (celular), por cliente. Columnas `pendiente` y `cobrada` de `operaciones` con ALTER TABLE (el esquema sigue en 4); los reportes cuentan la venta el día de `cobrada`. Desde la 2.15.0 se puede cobrar solo algunos productos y con recargo: la venta se anula y la reemplazan `div-<uuid>-<clave>-c` (cobrado) y `-p` (lo que falta); ver `Stock::cobrar` y `resolverDivisiones` |
 | Historial de operaciones | Botón **Historial** (PC) / menú → Historial de ventas y compras (celular): lista por fecha con el detalle, filtro por tipo y fechas (`Stock::operaciones(FiltroOperaciones)`) |
 | Anular (devoluciones) | `Stock::anularOperacion`: ajustes inversos en una transacción (uuid fijo `anul-<op>-<producto>`) y la venta/compra queda con `anulada`; no se borra y los reportes no la cuentan. Una compra no se anula si el stock quedaría negativo |
@@ -110,6 +111,7 @@ Al pegar:
 | `escritorio/dialogoreportes.cpp` | Reportes y avisos |
 | `escritorio/dialogohistorial.cpp` | Historial de ventas y compras (anular) |
 | `escritorio/dialogopendientes.cpp` | Ventas pendientes de cobro, por cliente y producto (cobrar todo o una parte, con recargo, y anular) |
+| `escritorio/dialogocompras.cpp` | Qué comprar: el pedido de cada proveedor, para copiar |
 | `escritorio/portapapeles.cpp` | Convierte renglones a texto (para otros programas) y texto a productos |
 | `escritorio/xlsxlector.cpp`, `importarexcel.cpp` | Importación desde Excel (sin librerías externas) |
 | `movil-android/` | La app del celular (Kotlin + Compose): `nucleo/` (base y sincronización), `ui/` (pantallas), `Escaner.kt` (lector de códigos de Google) |

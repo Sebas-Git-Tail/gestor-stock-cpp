@@ -472,6 +472,16 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
     /** Devuelve el stock y la deja anulada. */
     fun anularOperacion(id: Long) = resultado(s { anularOperacion(id) })
 
+    // ================================================================ qué comprar
+
+    private val prefsCompras = contexto.getSharedPreferences("compras", Context.MODE_PRIVATE)
+    /** Para cuántas semanas se pide: queda la última elegida. */
+    var semanasPedido: Int
+        get() = prefsCompras.getInt("semanas", 2).let { if (it in listOf(1, 2, 4, 8)) it else 2 }
+        set(v) { prefsCompras.edit().putInt("semanas", v).apply() }
+
+    fun queComprar(semanas: Int): List<ProductoAPedir> = s { queComprar(semanas) }
+
     // ================================================================ reportes
 
     /** periodo: 0 hoy, 1 últimos 7 días, 2 este mes, 3 mes anterior, 4 este año -> desde, hasta. */
