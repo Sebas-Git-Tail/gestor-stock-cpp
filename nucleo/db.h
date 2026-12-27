@@ -107,6 +107,12 @@ public:
     static constexpr int DIAS_VENTAS_PEDIDO = 56;                      // se miran las ventas de las últimas 8 semanas
     static constexpr int DIAS_MINIMOS_PEDIDO = 14;                     // con menos días, una venta suelta parecería un montón
     QList<ProductoAPedir> queComprar(int semanas, const QDate& hoy = QDate::currentDate()) const;
+    // ---- cambiar precios en tanda (2.18.0)
+    QList<CambioPrecio> preciosActuales() const;                       // los que no están en 0, por nombre; «despues» = «antes»
+    // Todo o nada: si algún precio ya no es el «antes» que se mostró, no cambia ninguno. «detalle», para el deshacer
+    Resultado cambiarPrecios(const QList<CambioPrecio>& cambios, const QString& detalle);
+    CambioAnterior ultimoCambioPrecios() const;                        // solo los de este equipo
+    PreciosDeshechos deshacerCambioPrecios();
     // ---- cierre de caja (2.17.0). Las fechas, como en las ventas: «2026-12-27T20:40:00»
     MovimientoCaja movimientoCaja(const QString& desde, const QString& hasta) const;   // después de «desde» y hasta «hasta»
     // De «c» se usan desde, fecha (vacía = ahora), inicial, salidas, contado, queda y nota; el efectivo lo calcula acá

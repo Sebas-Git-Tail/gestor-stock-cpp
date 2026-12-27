@@ -188,6 +188,23 @@ class UtilTest {
         assertEquals("2026-12-27T00:00:00", inicioDeCaja("2026-12-19T23:00:00", "2026-12-27T20:40:00"))
     }
 
+    @Test fun elPrecioNuevo() {
+        assertEquals(3500.0, precioNuevo(3200.0, 10.0, 100.0), 0.0)
+        assertEquals(3900.0, precioNuevo(3500.0, 10.0, 100.0), 0.0)          // 3850: la mitad, para arriba
+        assertEquals(3749.63, precioNuevo(3333.0, 12.5, 0.0), 0.0)
+        assertEquals(2900.0, precioNuevo(3200.0, -10.0, 100.0), 0.0)
+        assertEquals(300.0, precioNuevo(300.0, 10.0, 100.0), 0.0)
+        assertEquals(3240.0, precioNuevo(3240.0, 0.1, 100.0), 0.0)           // un aumento no baja el precio
+        assertEquals(3260.0, precioNuevo(3260.0, -0.1, 100.0), 0.0)
+        assertEquals(150.0, precioNuevo(300.0, -50.0, 1000.0), 0.0)          // redondeado daría 0
+        assertEquals(0.01, precioNuevo(0.01, -99.0, 0.0), 0.0)
+        assertEquals("10 % más · Sol", textoCambioPrecios(10.0, "Sol", ""))
+        assertEquals("12,5 % menos", textoCambioPrecios(-12.5, "", ""))
+        assertEquals("Volvieron 34 precios a los de antes.", textoDeshecho(PreciosDeshechos(true, "", 34, 0)))
+        assertEquals("Volvió 1 precio al de antes. 2 quedaron como están porque se cambiaron después.", textoDeshecho(PreciosDeshechos(true, "", 1, 2)))
+        assertEquals("No volvió ningún precio. 1 quedó como está porque se cambió después.", textoDeshecho(PreciosDeshechos(true, "", 0, 1)))
+    }
+
     @Test fun redondeaComoStdRound() {
         assertEquals(2.0, redondearComoC(1.5), 0.0)
         assertEquals(3.0, redondearComoC(2.5), 0.0)

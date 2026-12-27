@@ -1172,12 +1172,11 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             "FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id WHERE o.anulada = '') GROUP BY 1, 2") { q ->
             movimientos.getOrPut(q.texto(0)) { TreeMap() }[q.texto(1)] = q.entero(2)
         }
-        // «Molinos» y «MOLINOS» son el mismo proveedor: se escribe de una sola forma, siempre la misma
-        val escrito = HashMap<String, String>()
+        val proveedores = Proveedores()
         val lista = mutableListOf<ProductoAPedir>()
         db.consultar("SELECT id, uuid, nombre, proveedor, cantidad, stock_minimo FROM productos WHERE borrado = 0") { q ->
             val proveedor = if (conProveedor) q.texto(3).simplificado() else ""
-            escrito.merge(normalizarBusqueda(proveedor), proveedor) { a, b -> minOf(a, b) }
+            proveedores.anotar(proveedor)
             val quedan = q.entero(4).toInt()
             val minimo = if (conMinimo) maxOf(0, q.entero(5).toInt()) else 0
             var vendidas = 0
@@ -1203,25 +1202,120 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                 lista += ProductoAPedir(q.entero(0), q.texto(2), proveedor, vendidas, dias, quedan, minimo,
                     minOf(hacenFalta - quedan, 99999L).toInt())
         }
-        // Los que se consiguen en dos lados («SOL/LUNA», «SOL - LUNA», «SOL o LUNA») van con el primero, pero
-        // solo si ese también está escrito solo en otro producto. Con el guion pegado tienen que existir los dos:
-        // «SOL-LUNA» son dos, «Juan-Carlos» es uno aunque haya un «Juan»
-        val separador = Regex(" ?[/-] ?| [oO] ")
-        lista.replaceAll { p ->
-            val entero = p.proveedor
-            val corte = separador.findAll(entero).firstOrNull {
-                val primero = normalizarBusqueda(entero.take(it.range.first))
-                primero.isNotEmpty() && primero in escrito &&
-                    (it.value != "-" || normalizarBusqueda(entero.substring(it.range.last + 1)) in escrito)
-            }
-            if (corte == null) p.copy(proveedor = escrito.getValue(normalizarBusqueda(entero)))
-            else p.copy(proveedor = escrito.getValue(normalizarBusqueda(entero.take(corte.range.first))),
-                otroProveedor = entero.substring(corte.range.last + 1))
-        }
+        lista.replaceAll { p -> proveedores.principal(p.proveedor).let { (principal, otro) -> p.copy(proveedor = principal, otroProveedor = otro) } }
         lista.sortWith(compareBy({ it.proveedor.isEmpty() }, { normalizarBusqueda(it.proveedor) }, { normalizarBusqueda(it.nombre) },
             { it.nombre }, { it.productoId }))
         lista
     } catch (_: Exception) { emptyList() }
+
+    /** «Molinos» y «MOLINOS» son el mismo proveedor: se escribe de una sola forma, siempre la misma. */
+    private class Proveedores {
+        private val escrito = HashMap<String, String>()
+        private val separador = Regex(" ?[/-] ?| [oO] ")
+
+        fun anotar(proveedor: String) { escrito.merge(normalizarBusqueda(proveedor), proveedor) { a, b -> minOf(a, b) } }
+
+        /**
+         * El proveedor y, si se consigue en dos lados, el otro: «SOL/LUNA», «SOL - LUNA» y «SOL o LUNA» van con el primero,
+         * pero solo si ese también está escrito solo en otro producto. Con el guion pegado tienen que existir los dos:
+         * «SOL-LUNA» son dos, «Juan-Carlos» es uno aunque haya un «Juan».
+         */
+        fun principal(entero: String): Pair<String, String> {
+            val corte = separador.findAll(entero).firstOrNull {
+                val primero = normalizarBusqueda(entero.take(it.range.first))
+                primero.isNotEmpty() && primero in escrito &&
+                    (it.value != "-" || normalizarBusqueda(entero.substring(it.range.last + 1)) in escrito)
+            } ?: return escrito.getValue(normalizarBusqueda(entero)) to ""
+            return escrito.getValue(normalizarBusqueda(entero.take(corte.range.first))) to entero.substring(corte.range.last + 1)
+        }
+    }
+
+    // ====================================================================== cambiar precios en tanda
+
+    /** Los que no están en 0, por nombre; «despues» = «antes». */
+    fun preciosActuales(): List<CambioPrecio> = try {
+        val conProveedor = columnaActiva(CLAVE_PROVEEDOR)
+        val conCategoria = columnaActiva(CLAVE_CATEGORIA)
+        val proveedores = Proveedores()                      // con todos los productos, como en qué comprar
+        val categorias = HashMap<String, String>()
+        db.consultar("SELECT proveedor, categoria FROM productos WHERE borrado = 0") { q ->
+            if (conProveedor) proveedores.anotar(q.texto(0).simplificado())
+            val categoria = q.texto(1).simplificado()
+            categorias.merge(normalizarBusqueda(categoria), categoria) { a, b -> minOf(a, b) }
+        }
+        val lista = mutableListOf<CambioPrecio>()
+        db.consultar("SELECT p.id, r.orden, p.nombre, r.presentacion, p.proveedor, p.categoria, r.precio FROM precios r " +
+            "JOIN productos p ON p.id = r.producto_id WHERE p.borrado = 0 AND r.precio > 0") { q ->
+            val (proveedor, otro) = if (conProveedor) proveedores.principal(q.texto(4).simplificado()) else "" to ""
+            lista += CambioPrecio(q.entero(0), q.entero(1).toInt(), q.texto(2), q.texto(3), proveedor, otro,
+                if (conCategoria) categorias.getValue(normalizarBusqueda(q.texto(5).simplificado())) else "", q.real(6))
+        }
+        lista.sortedWith(compareBy({ normalizarBusqueda(it.producto) }, { it.producto }, { it.productoId }, { it.orden }))
+    } catch (_: Exception) { emptyList() }
+
+    /** Todo o nada: si algún precio ya no es el «antes» que se mostró, no cambia ninguno. [detalle], para el deshacer. */
+    fun cambiarPrecios(cambios: List<CambioPrecio>, detalle: String): Resultado = intentar(0) {
+        db.transaccion {
+            val hechos = JSONArray()                         // para deshacer: [uuid, presentación, antes, después]
+            val productos = LinkedHashSet<Long>()
+            for (c in cambios) {
+                val despues = aCentavos(c.despues)
+                if (!(despues > 0)) throw Rechazo("El precio de «${c.producto}» no puede quedar en 0.")
+                var actual: Pair<Double, String>? = null
+                db.consultar("SELECT r.precio, p.uuid FROM precios r JOIN productos p ON p.id = r.producto_id " +
+                    "WHERE r.producto_id = ? AND r.orden = ? AND r.presentacion = ? AND p.borrado = 0", c.productoId, c.orden, c.presentacion) {
+                    if (actual == null) actual = it.real(0) to it.texto(1)
+                }
+                val a = actual
+                if (a == null || a.first != c.antes)
+                    throw Rechazo("Mientras mirabas la lista cambió el precio de «${c.producto}». No se cambió ninguno: revisá la lista de nuevo.")
+                if (despues == c.antes) continue
+                db.ejecutar("UPDATE precios SET precio = ? WHERE producto_id = ? AND orden = ?", despues, c.productoId, c.orden)
+                productos += c.productoId
+                hechos.put(JSONArray().put(a.second).put(c.presentacion).put(c.antes).put(despues))
+            }
+            if (hechos.length() == 0) throw Rechazo("No hay ningún precio para cambiar.")
+            for (id in productos) marcar("productos", id)
+            fijarConfigLocal("cambio_precios", JSONObject().put("f", fechaAhora()).put("d", detalle).put("p", hechos).toString())
+        }
+        Resultado(true)
+    }
+
+    private fun cambioGuardado(): JSONObject = config("cambio_precios").let { if (it.isEmpty()) JSONObject() else JSONObject(it) }
+
+    /** Solo los de este equipo. */
+    fun ultimoCambioPrecios(): CambioAnterior = try {
+        val o = cambioGuardado()
+        CambioAnterior(o.txt("f"), o.txt("d"), o.optJSONArray("p")?.length() ?: 0)
+    } catch (_: Exception) { CambioAnterior() }
+
+    /** Vuelve cada precio al que tenía, salvo los que se tocaron después (a mano, en el otro equipo o porque se borró). */
+    fun deshacerCambioPrecios(): PreciosDeshechos = try {
+        var vueltos = 0
+        var distintos = 0
+        db.transaccion {
+            val hechos = cambioGuardado().optJSONArray("p") ?: JSONArray()
+            if (hechos.length() == 0) throw Rechazo("No hay ningún cambio de precios para deshacer.")
+            val productos = LinkedHashSet<Long>()
+            val devueltos = HashSet<Long>()                  // un precio ya devuelto no se vuelve a tocar
+            for (i in 0 until hechos.length()) {
+                val h = hechos.getJSONArray(i)
+                var fila: Pair<Long, Long>? = null
+                db.consultar("SELECT r.id, p.id FROM precios r JOIN productos p ON p.id = r.producto_id " +
+                    "WHERE p.uuid = ? AND p.borrado = 0 AND r.presentacion = ? AND r.precio = ? ORDER BY r.orden",
+                    h.getString(0), h.getString(1), h.getDouble(3)) { if (fila == null && it.entero(0) !in devueltos) fila = it.entero(0) to it.entero(1) }
+                val f = fila
+                if (f == null) { distintos++; continue }
+                db.ejecutar("UPDATE precios SET precio = ? WHERE id = ?", h.getDouble(2), f.first)
+                devueltos += f.first
+                productos += f.second
+                vueltos++
+            }
+            for (id in productos) marcar("productos", id)
+            fijarConfigLocal("cambio_precios", "")
+        }
+        PreciosDeshechos(true, "", vueltos, distintos)
+    } catch (e: Exception) { PreciosDeshechos(error = e.message ?: e.toString()) }
 
     // ====================================================================== cierre de caja
 

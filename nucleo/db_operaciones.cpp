@@ -579,6 +579,41 @@ QList<Alerta> Stock::alertas(int diasVencimiento, const QDate& hoy) const
     return lista;
 }
 
+// ====================================================================== proveedores
+
+namespace {
+// «Molinos» y «MOLINOS» son el mismo proveedor: se escribe de una sola forma, siempre la misma
+class Proveedores
+{
+public:
+    void anotar(const QString& proveedor)
+    {
+        QString& nombre = escrito_[normalizarBusqueda(proveedor)];
+        if (nombre.isEmpty() || proveedor < nombre) nombre = proveedor;
+    }
+
+    // Los que se consiguen en dos lados («SOL/LUNA», «SOL - LUNA», «SOL o LUNA») van con el primero, pero
+    // solo si ese también está escrito solo en otro producto. Con el guion pegado tienen que existir los dos:
+    // «SOL-LUNA» son dos, «Juan-Carlos» es uno aunque haya un «Juan»
+    QString principal(const QString& entero, QString* otroProveedor = nullptr) const
+    {
+        static const QRegularExpression separador(QStringLiteral(" ?[/-] ?| [oO] "));
+        for (auto cortes = separador.globalMatch(entero); cortes.hasNext();) {
+            const auto corte = cortes.next();
+            const QString primero = normalizarBusqueda(entero.left(corte.capturedStart())), otro = entero.mid(corte.capturedEnd());
+            if (primero.isEmpty() || !escrito_.contains(primero)) continue;
+            if (corte.capturedView() == u"-" && !escrito_.contains(normalizarBusqueda(otro))) continue;
+            if (otroProveedor) *otroProveedor = otro;
+            return escrito_.value(primero);
+        }
+        return escrito_.value(normalizarBusqueda(entero));
+    }
+
+private:
+    QHash<QString, QString> escrito_;
+};
+}
+
 // ====================================================================== qué comprar
 
 // Cuánto se vende por semana sale de los últimos DIAS_VENTAS_PEDIDO días, pero contando solo los que el producto tuvo
@@ -609,8 +644,7 @@ QList<ProductoAPedir> Stock::queComprar(int semanas, const QDate& hoy) const
             "FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id WHERE o.anulada = '') GROUP BY 1, 2");
         while (m.next()) movimientos[m.value(0).toString()].insert(m.value(1).toString(), m.value(2).toLongLong());
 
-        // «Molinos» y «MOLINOS» son el mismo proveedor: se escribe de una sola forma, siempre la misma
-        QHash<QString, QString> escrito;
+        Proveedores proveedores;
         QSqlQuery q = consulta(db_, "SELECT id, uuid, nombre, proveedor, cantidad, stock_minimo FROM productos WHERE borrado = 0");
         while (q.next()) {
             const QString uuid = q.value(1).toString();
@@ -618,8 +652,7 @@ QList<ProductoAPedir> Stock::queComprar(int semanas, const QDate& hoy) const
             p.productoId = q.value(0).toLongLong();
             p.nombre = q.value(2).toString();
             if (conProveedor) p.proveedor = q.value(3).toString().simplified();
-            QString& nombre = escrito[normalizarBusqueda(p.proveedor)];
-            if (nombre.isEmpty() || p.proveedor < nombre) nombre = p.proveedor;
+            proveedores.anotar(p.proveedor);
             p.quedan = q.value(4).toInt();
             if (conMinimo) p.minimo = qMax(0, q.value(5).toInt());
 
@@ -645,23 +678,7 @@ QList<ProductoAPedir> Stock::queComprar(int semanas, const QDate& hoy) const
             lista.append(p);
         }
 
-        // Los que se consiguen en dos lados («SOL/LUNA», «SOL - LUNA», «SOL o LUNA») van con el primero, pero
-        // solo si ese también está escrito solo en otro producto. Con el guion pegado tienen que existir los dos:
-        // «SOL-LUNA» son dos, «Juan-Carlos» es uno aunque haya un «Juan»
-        static const QRegularExpression separador(QStringLiteral(" ?[/-] ?| [oO] "));
-        for (ProductoAPedir& p : lista) {
-            const QString entero = p.proveedor;
-            p.proveedor = escrito.value(normalizarBusqueda(entero));
-            for (auto cortes = separador.globalMatch(entero); cortes.hasNext();) {
-                const auto corte = cortes.next();
-                const QString primero = normalizarBusqueda(entero.left(corte.capturedStart())), otro = entero.mid(corte.capturedEnd());
-                if (primero.isEmpty() || !escrito.contains(primero)) continue;
-                if (corte.capturedView() == u"-" && !escrito.contains(normalizarBusqueda(otro))) continue;
-                p.proveedor = escrito.value(primero);
-                p.otroProveedor = otro;
-                break;
-            }
-        }
+        for (ProductoAPedir& p : lista) p.proveedor = proveedores.principal(p.proveedor, &p.otroProveedor);
         const auto clave = [](const ProductoAPedir& p) {
             return std::make_tuple(p.proveedor.isEmpty(), normalizarBusqueda(p.proveedor), normalizarBusqueda(p.nombre), p.nombre, p.productoId);
         };
@@ -669,6 +686,119 @@ QList<ProductoAPedir> Stock::queComprar(int semanas, const QDate& hoy) const
     } catch (const std::exception&) {
     }
     return lista;
+}
+
+// ====================================================================== cambiar precios en tanda
+
+QList<CambioPrecio> Stock::preciosActuales() const
+{
+    QList<CambioPrecio> lista;
+    try {
+        const bool conProveedor = columnaActiva(CLAVE_PROVEEDOR), conCategoria = columnaActiva(CLAVE_CATEGORIA);
+        Proveedores proveedores;                             // con todos los productos, como en qué comprar
+        QHash<QString, QString> categorias;
+        QSqlQuery p = consulta(db_, "SELECT proveedor, categoria FROM productos WHERE borrado = 0");
+        while (p.next()) {
+            if (conProveedor) proveedores.anotar(p.value(0).toString().simplified());
+            const QString categoria = p.value(1).toString().simplified();
+            QString& escrita = categorias[normalizarBusqueda(categoria)];
+            if (escrita.isEmpty() || categoria < escrita) escrita = categoria;
+        }
+        QSqlQuery q = consulta(db_, "SELECT p.id, r.orden, p.nombre, r.presentacion, p.proveedor, p.categoria, r.precio FROM precios r "
+                                    "JOIN productos p ON p.id = r.producto_id WHERE p.borrado = 0 AND r.precio > 0");
+        while (q.next()) {
+            CambioPrecio c;
+            c.productoId = q.value(0).toLongLong();
+            c.orden = q.value(1).toInt();
+            c.producto = q.value(2).toString();
+            c.presentacion = q.value(3).toString();
+            if (conProveedor) c.proveedor = proveedores.principal(q.value(4).toString().simplified(), &c.otroProveedor);
+            if (conCategoria) c.categoria = categorias.value(normalizarBusqueda(q.value(5).toString().simplified()));
+            c.antes = c.despues = q.value(6).toDouble();
+            lista.append(c);
+        }
+        const auto clave = [](const CambioPrecio& c) { return std::make_tuple(normalizarBusqueda(c.producto), c.producto, c.productoId, c.orden); };
+        std::sort(lista.begin(), lista.end(), [&](const CambioPrecio& a, const CambioPrecio& b) { return clave(a) < clave(b); });
+    } catch (const std::exception&) {
+    }
+    return lista;
+}
+
+Resultado Stock::cambiarPrecios(const QList<CambioPrecio>& cambios, const QString& detalle)
+{
+    try {
+        Transaccion t(db_);
+        QJsonArray hechos;                                   // para deshacer: [uuid, presentación, antes, después]
+        QSet<qint64> productos;
+        for (const CambioPrecio& c : cambios) {
+            const double despues = aCentavos(c.despues);
+            if (!(despues > 0)) return {false, QStringLiteral("El precio de «%1» no puede quedar en 0.").arg(c.producto), c.productoId};
+            QSqlQuery q = consulta(db_, "SELECT r.precio, p.uuid FROM precios r JOIN productos p ON p.id = r.producto_id "
+                                        "WHERE r.producto_id = ? AND r.orden = ? AND r.presentacion = ? AND p.borrado = 0",
+                                   {c.productoId, c.orden, texto(c.presentacion)});
+            if (!q.next() || q.value(0).toDouble() != c.antes)
+                return {false, QStringLiteral("Mientras mirabas la lista cambió el precio de «%1». No se cambió ninguno: revisá la lista de nuevo.")
+                                   .arg(c.producto), c.productoId};
+            if (despues == c.antes) continue;
+            consulta(db_, "UPDATE precios SET precio = ? WHERE producto_id = ? AND orden = ?", {despues, c.productoId, c.orden});
+            productos.insert(c.productoId);
+            hechos.append(QJsonArray{q.value(1).toString(), c.presentacion, c.antes, despues});
+        }
+        if (hechos.isEmpty()) return {false, QStringLiteral("No hay ningún precio para cambiar."), 0};
+        for (qint64 id : productos) marcar("productos", id);
+        const QJsonObject o{{"f", QDateTime::currentDateTime().toString(Qt::ISODate)}, {"d", detalle}, {"p", hechos}};
+        fijarConfigLocal(QStringLiteral("cambio_precios"), QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)));
+        t.confirmar();
+        return {true, QString(), 0};
+    } catch (const std::exception& e) {
+        return {false, QString::fromUtf8(e.what()), 0};
+    }
+}
+
+CambioAnterior Stock::ultimoCambioPrecios() const
+{
+    try {
+        const QJsonObject o = QJsonDocument::fromJson(config(QStringLiteral("cambio_precios")).toUtf8()).object();
+        return {o.value(QLatin1String("f")).toString(), o.value(QLatin1String("d")).toString(), int(o.value(QLatin1String("p")).toArray().size())};
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+// Vuelve cada precio al que tenía, salvo los que se tocaron después (a mano, en el otro equipo o porque se borró)
+PreciosDeshechos Stock::deshacerCambioPrecios()
+{
+    PreciosDeshechos r;
+    try {
+        Transaccion t(db_);
+        const QJsonArray hechos = QJsonDocument::fromJson(config(QStringLiteral("cambio_precios")).toUtf8()).object().value(QLatin1String("p")).toArray();
+        if (hechos.isEmpty()) {
+            r.error = QStringLiteral("No hay ningún cambio de precios para deshacer.");
+            return r;
+        }
+        QSet<qint64> productos, devueltos;                   // un precio ya devuelto no se vuelve a tocar
+        for (const QJsonValue& v : hechos) {
+            const QJsonArray h = v.toArray();
+            QSqlQuery q = consulta(db_, "SELECT r.id, p.id FROM precios r JOIN productos p ON p.id = r.producto_id "
+                                        "WHERE p.uuid = ? AND p.borrado = 0 AND r.presentacion = ? AND r.precio = ? ORDER BY r.orden",
+                                   {h.at(0).toString(), texto(h.at(1).toString()), h.at(3).toDouble()});
+            bool hay = q.next();
+            while (hay && devueltos.contains(q.value(0).toLongLong())) hay = q.next();
+            if (!hay) { ++r.distintos; continue; }
+            devueltos.insert(q.value(0).toLongLong());
+            consulta(db_, "UPDATE precios SET precio = ? WHERE id = ?", {h.at(2).toDouble(), q.value(0)});
+            productos.insert(q.value(1).toLongLong());
+            ++r.vueltos;
+        }
+        for (qint64 id : productos) marcar("productos", id);
+        fijarConfigLocal(QStringLiteral("cambio_precios"), QString());
+        t.confirmar();
+        r.ok = true;
+    } catch (const std::exception& e) {
+        r = PreciosDeshechos{};
+        r.error = QString::fromUtf8(e.what());
+    }
+    return r;
 }
 
 // ====================================================================== cierre de caja

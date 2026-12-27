@@ -156,6 +156,16 @@ data class Reporte(
     var masVendidos: List<ProductoVendido> = emptyList(),
 )
 
+/** Un precio de un producto, para cambiar varios a la vez (ver Stock.preciosActuales). [orden]: cuál de los del producto. */
+data class CambioPrecio(val productoId: Long, val orden: Int, val producto: String, val presentacion: String, val proveedor: String,
+                        val otroProveedor: String, val categoria: String, val antes: Double, val despues: Double = antes)
+
+/** El último cambio de precios hecho en este equipo, que se puede deshacer. [fecha] vacía = no hay ninguno. */
+data class CambioAnterior(val fecha: String = "", val detalle: String = "", val precios: Int = 0)
+
+/** [distintos]: se cambiaron o se borraron después; quedan como están. */
+data class PreciosDeshechos(val ok: Boolean = false, val error: String = "", val vueltos: Int = 0, val distintos: Int = 0)
+
 /** Lo cobrado en efectivo en un período (ver Stock.movimientoCaja; los campos están explicados en modelos.h de la PC). */
 data class MovimientoCaja(val ventas: Int = 0, val cobrado: Double = 0.0, val devoluciones: Int = 0, val devuelto: Double = 0.0,
                           val ventasSinMedio: Int = 0, val sinMedio: Double = 0.0) {

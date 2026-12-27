@@ -364,6 +364,36 @@ QString textoPedido(const QList<QPair<QString, int>>& productos)
     return renglones.isEmpty() ? QString() : QStringLiteral("Hola, te paso el pedido:\n") + renglones.join(QLatin1Char('\n'));
 }
 
+// ====================================================================== cambiar precios
+
+double precioNuevo(double precio, double porcentaje, double redondeo)
+{
+    const auto aCentavos = [](double x) { return std::round(x * 100.0) / 100.0; };
+    const double exacto = aCentavos(precio * (100.0 + porcentaje) / 100.0);
+    double nuevo = redondeo > 0 ? aCentavos(std::round(exacto / redondeo) * redondeo) : exacto;
+    if (nuevo <= 0) nuevo = exacto;
+    if (nuevo <= 0 || (porcentaje >= 0 ? nuevo < precio : nuevo > precio)) nuevo = precio;
+    return nuevo;
+}
+
+QString textoCambioPrecios(double porcentaje, const QString& proveedor, const QString& categoria)
+{
+    QStringList partes = {formatearNumero(std::abs(porcentaje)) + (porcentaje < 0 ? QStringLiteral(" % menos") : QStringLiteral(" % más"))};
+    if (!proveedor.isEmpty()) partes << proveedor;
+    if (!categoria.isEmpty()) partes << categoria;
+    return partes.join(QStringLiteral(" · "));
+}
+
+QString textoDeshecho(const PreciosDeshechos& r)
+{
+    QString t = r.vueltos == 0 ? QStringLiteral("No volvió ningún precio.")
+              : r.vueltos == 1 ? QStringLiteral("Volvió 1 precio al de antes.")
+                               : QStringLiteral("Volvieron %1 precios a los de antes.").arg(r.vueltos);
+    if (r.distintos == 1) t += QStringLiteral(" 1 quedó como está porque se cambió después.");
+    if (r.distintos > 1) t += QStringLiteral(" %1 quedaron como están porque se cambiaron después.").arg(r.distintos);
+    return t;
+}
+
 // ====================================================================== cierre de caja
 
 QString textoDiferencia(double diferencia)

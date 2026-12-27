@@ -1,4 +1,5 @@
 #include "db.h"
+#include "util.h"
 #include <QDir>
 #include <QJsonObject>
 #include <QSqlDatabase>
@@ -1274,6 +1275,100 @@ private slots:
     }
 
     // 2.17.0: cuánto efectivo tendría que haber. Las horas se corren a mano.
+    void cambiarPreciosEnTandaYDeshacer()
+    {
+        Stock s(":memory:");
+        const auto crear = [&s](const QString& nombre, const QString& proveedor, const QString& categoria, QList<Precio> precios) {
+            Producto p = producto(nombre, 5, precios, QString(), categoria);
+            p.proveedor = proveedor;
+            return s.crear(p).id;
+        };
+        const qint64 avena = crear("Avena", "Sol", "Cereales", {{"500 g", 3200}, {"250 g", 1800}});
+        const qint64 nuez = crear("Nuez", "SOL ", "Frutos  secos", {{"", 9000}});
+        const qint64 arroz = crear("arroz", "Sol/Luna", "cereales", {{"", 2500}});
+        const qint64 sal = crear("Sal", "Luna", "", {{"", 0}});              // sin precio cargado: no aparece
+        const qint64 pan = crear("Pan", "", "Cereales", {{"", 1000}});
+
+        QCOMPARE(s.ultimoCambioPrecios().precios, 0);
+        QVERIFY(!s.deshacerCambioPrecios().ok);
+        QList<CambioPrecio> todos = s.preciosActuales();
+        QCOMPARE(todos.size(), 5);                                           // por nombre, sin mirar mayúsculas
+        QCOMPARE(todos[0].producto, QString("arroz"));
+        QCOMPARE(todos[0].proveedor, QString("SOL"));                        // el primero de los dos, escrito como los demás
+        QCOMPARE(todos[0].otroProveedor, QString("Luna"));
+        QCOMPARE(todos[0].categoria, QString("Cereales"));
+        QCOMPARE(todos[1].producto + todos[1].presentacion, QString("Avena500 g"));
+        QCOMPARE(todos[2].presentacion, QString("250 g"));
+        QCOMPARE(todos[2].orden, 1);
+        QCOMPARE(todos[3].categoria, QString("Frutos secos"));
+        QCOMPARE(todos[4].proveedor, QString());
+        QCOMPARE(todos[1].antes, 3200.0);
+        QCOMPARE(todos[1].despues, 3200.0);
+        QVERIFY(!s.cambiarPrecios(todos, "nada").ok);                        // ninguno cambia
+
+        // Los de Sol, 10 % más
+        const auto subir = [](QList<CambioPrecio> lista, double porcentaje) {
+            QList<CambioPrecio> r;
+            for (CambioPrecio c : lista) if (c.proveedor == "SOL") { c.despues = precioNuevo(c.antes, porcentaje, 100); r << c; }
+            return r;
+        };
+        const qint64 antes = s.secuencia();
+        QVERIFY(s.cambiarPrecios(subir(todos, 10), "10 % más · SOL").ok);
+        QCOMPARE(s.secuencia() - antes, 3);                                  // un cambio por producto, no por precio
+        QCOMPARE(s.obtener(avena)->precios[0].precio, 3500.0);
+        QCOMPARE(s.obtener(avena)->precios[0].presentacion, QString("500 g"));
+        QCOMPARE(s.obtener(avena)->precios[1].precio, 2000.0);
+        QCOMPARE(s.obtener(nuez)->precios[0].precio, 9900.0);
+        QCOMPARE(s.obtener(arroz)->precios[0].precio, 2800.0);
+        QCOMPARE(s.obtener(pan)->precios[0].precio, 1000.0);
+        QCOMPARE(s.obtener(sal)->precios[0].precio, 0.0);
+        QCOMPARE(s.obtener(avena)->cantidad, 5);
+        QCOMPARE(s.ultimoCambioPrecios().precios, 4);
+        QCOMPARE(s.ultimoCambioPrecios().detalle, QString("10 % más · SOL"));
+        QVERIFY(QDateTime::fromString(s.ultimoCambioPrecios().fecha, Qt::ISODate).isValid());
+
+        // Con la lista vieja no cambia nada, ni siquiera los que todavía coinciden
+        QList<CambioPrecio> viejos = todos;
+        for (CambioPrecio& c : viejos) c.despues = c.antes + 100;
+        std::swap(viejos[0], viejos[4]);                                     // el pan, que no cambió, va primero
+        const Resultado r = s.cambiarPrecios(viejos, "viejo");
+        QVERIFY(!r.ok && r.error.contains("No se cambió ninguno"));
+        QCOMPARE(s.obtener(pan)->precios[0].precio, 1000.0);
+        QCOMPARE(s.ultimoCambioPrecios().detalle, QString("10 % más · SOL"));
+        CambioPrecio aCero = s.preciosActuales().last();
+        aCero.despues = 0.001;
+        QVERIFY(!s.cambiarPrecios({aCero}, "cero").ok);
+
+        // Deshacer: el que se cambió a mano y el que se eliminó quedan como están; lo demás del producto, también
+        Producto p = *s.obtener(avena);
+        p.precios[1].precio = 2100;
+        p.notas = "nota nueva";
+        QVERIFY(s.actualizar(p).ok && s.eliminar(arroz).ok);
+        const PreciosDeshechos d = s.deshacerCambioPrecios();
+        QVERIFY2(d.ok, qPrintable(d.error));
+        QCOMPARE(d.vueltos, 2);
+        QCOMPARE(d.distintos, 2);
+        QCOMPARE(s.obtener(avena)->precios[0].precio, 3200.0);
+        QCOMPARE(s.obtener(avena)->precios[1].precio, 2100.0);
+        QCOMPARE(s.obtener(avena)->notas, QString("nota nueva"));
+        QCOMPARE(s.obtener(nuez)->precios[0].precio, 9000.0);
+        QCOMPARE(s.ultimoCambioPrecios().precios, 0);
+        QVERIFY(!s.deshacerCambioPrecios().ok);                              // una sola vez
+
+        // Dos precios con la misma presentación: cada uno vuelve al suyo
+        const qint64 doble = crear("Doble", "Zeta", "", {{"", 200}, {"", 100}});
+        QList<CambioPrecio> dos;
+        for (CambioPrecio c : s.preciosActuales()) if (c.productoId == doble) { c.despues = c.antes + 100; dos << c; }
+        QVERIFY(dos.size() == 2 && s.cambiarPrecios(dos, "dos").ok);
+        QCOMPARE(s.deshacerCambioPrecios().vueltos, 2);
+        QCOMPARE(s.obtener(doble)->precios[0].precio, 200.0);
+        QCOMPARE(s.obtener(doble)->precios[1].precio, 100.0);
+
+        // Con la columna escondida no hay por qué filtrar
+        for (Columna c : s.columnas()) if (c.clave == QLatin1String(CLAVE_PROVEEDOR)) QVERIFY(s.eliminarColumna(c.id).ok);
+        for (const CambioPrecio& c : s.preciosActuales()) QVERIFY(c.proveedor.isEmpty());
+    }
+
     void cierreDeCaja()
     {
         QTemporaryDir dir;

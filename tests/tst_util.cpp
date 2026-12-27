@@ -199,6 +199,30 @@ private slots:
         QCOMPARE(inicioDeCaja("2026-12-20T20:00:00", "2026-12-27T20:40:00"), QString("2026-12-20T20:00:00"));
         QCOMPARE(inicioDeCaja("2026-12-19T23:00:00", "2026-12-27T20:40:00"), QString("2026-12-27T00:00:00"));   // más de una semana
     }
+
+    void elPrecioNuevo()
+    {
+        QCOMPARE(precioNuevo(3200, 10, 100), 3500.0);                // 3520: al más cercano
+        QCOMPARE(precioNuevo(3500, 10, 100), 3900.0);                // 3850: la mitad, para arriba
+        QCOMPARE(precioNuevo(3200, 10, 0), 3520.0);
+        QCOMPARE(precioNuevo(3333, 12.5, 0), 3749.63);               // a centavos
+        QCOMPARE(precioNuevo(3200, 10, 1000), 4000.0);
+        QCOMPARE(precioNuevo(3200, -10, 100), 2900.0);               // 2880
+        QCOMPARE(precioNuevo(300, 10, 100), 300.0);                  // 330: queda igual
+        QCOMPARE(precioNuevo(3270, 1, 100), 3300.0);
+        QCOMPARE(precioNuevo(3240, 1, 100), 3300.0);                 // 3272,40
+        QCOMPARE(precioNuevo(3240, 0.1, 100), 3240.0);               // 3243 → 3200: un aumento no baja el precio
+        QCOMPARE(precioNuevo(3260, -0.1, 100), 3260.0);              // ni una baja lo sube
+        QCOMPARE(precioNuevo(300, -50, 1000), 150.0);                // redondeado daría 0: queda sin redondear
+        QCOMPARE(precioNuevo(0.01, -99, 0), 0.01);                   // ni sin redondear
+        QCOMPARE(precioNuevo(3200, 0, 0), 3200.0);
+        QCOMPARE(textoCambioPrecios(10, "Sol", ""), QString("10 % más · Sol"));
+        QCOMPARE(textoCambioPrecios(-12.5, "", ""), QString("12,5 % menos"));
+        QCOMPARE(textoCambioPrecios(5, "Sol", "Harinas"), QString("5 % más · Sol · Harinas"));
+        QCOMPARE(textoDeshecho({true, "", 34, 0}), QString("Volvieron 34 precios a los de antes."));
+        QCOMPARE(textoDeshecho({true, "", 1, 2}), QString("Volvió 1 precio al de antes. 2 quedaron como están porque se cambiaron después."));
+        QCOMPARE(textoDeshecho({true, "", 0, 1}), QString("No volvió ningún precio. 1 quedó como está porque se cambió después."));
+    }
 };
 
 QTEST_MAIN(TstUtil)

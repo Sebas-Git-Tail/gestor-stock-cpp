@@ -3,6 +3,7 @@
 //   crear {json producto} | actualizar {json producto} | eliminar id | fijar id n | ajustar id d
 //   operar venta|compra [{"id":..,"c":..,"pr":..,"p":..}] {json datos} | anular id | cobrar id medio | cobrarparte id 0,2 recargo medio
 //   reporte desde hasta | quecomprar semanas AAAA-MM-DD | caja desde hasta (con hora) | cerrarcaja {json} | borrarcierre id
+//   precios porcentaje redondeo | cambiarprecios porcentaje redondeo (todos) | deshacerprecios
 //   columna nombre tipo | renombrar id nombre | quitarColumna id | moverColumna id pos
 // Respuestas: PUERTO n | CODIGO n | OK [id] | NO texto | RESUMEN json | LISTA json | CAMBIOS json | PARES n | REPORTE ventas cantidad unidades
 //             EMPAREJADO nombre | SINCRONIZADO r e | FALLO texto
@@ -173,6 +174,22 @@ int main(int argc, char* argv[])
             responder(stock.cerrarCaja(x));
         }
         else if (c == u"borrarcierre") responder(stock.borrarCierre(p.value(0).toLongLong()));
+        else if (c == u"precios" || c == u"cambiarprecios") {      // proveedor|otro|categoría|producto|presentación|antes|después
+            QList<CambioPrecio> cambios = stock.preciosActuales();
+            for (CambioPrecio& x : cambios) x.despues = precioNuevo(x.antes, p.value(0).toDouble(), p.value(1).toDouble());
+            if (c == u"cambiarprecios") responder(stock.cambiarPrecios(cambios, textoCambioPrecios(p.value(0).toDouble(), {}, {})));
+            else {
+                QJsonArray a;
+                for (const CambioPrecio& x : cambios)
+                    a << QStringList{x.proveedor, x.otroProveedor, x.categoria, x.producto, x.presentacion, QString::number(x.antes, 'f', 2),
+                                     QString::number(x.despues, 'f', 2)}.join(u'|');
+                decir("PRECIOS " + json(a));
+            }
+        }
+        else if (c == u"deshacerprecios") {
+            const PreciosDeshechos r = stock.deshacerCambioPrecios();
+            decir(r.ok ? QStringLiteral("OK %1 %2").arg(r.vueltos).arg(r.distintos) : "NO " + r.error);
+        }
         else if (c == u"quecomprar") {
             QJsonArray a;
             for (const ProductoAPedir& x : stock.queComprar(p.value(0).toInt(), QDate::fromString(p.value(1), Qt::ISODate)))

@@ -189,6 +189,14 @@
     <string>Cuánto efectivo tendría que haber, cuánto hay y la diferencia</string>
    </property>
   </action>
+  <action name="actionPrecios">
+   <property name="text">
+    <string>Cambiar precios…</string>
+   </property>
+   <property name="toolTip">
+    <string>Subir o bajar un porcentaje los precios de un proveedor o una categoría</string>
+   </property>
+  </action>
   <action name="actionPendientes">
    <property name="text">
     <string>Ventas pendientes de cobro…</string>

@@ -65,6 +65,7 @@ public slots:
     void historial();             // ventas y compras hechas, con su detalle; se pueden anular
     void queComprar();            // el pedido de cada proveedor, listo para copiar
     void cierreDeCaja();
+    void cambiarPrecios();        // subir o bajar los de un proveedor o una categoría
     void pendientes();            // ventas pendientes de cobro, por cliente; ahí se cobran
     void actualizarAvisos();      // el aviso arriba de la tabla («⚠ 3 avisos: …»)
     void copiar();                // Ctrl+C: los renglones seleccionados al portapapeles

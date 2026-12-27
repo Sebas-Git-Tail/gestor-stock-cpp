@@ -3,6 +3,19 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.18.0 (27/12/2026)
+- Nuevo: «Cambiar precios» (en la PC y en el celular, en el menú). Sube o baja un porcentaje los precios de un proveedor,
+  de una categoría o de todos, sin entrar producto por producto.
+- Antes de cambiar nada muestra cómo queda cada precio. A los que no quieras cambiar, sacales la tilde.
+- Los precios nuevos quedan redondeados a $ 100. También se puede elegir otro redondeo, o ninguno.
+- Si te equivocaste, «Deshacer el último cambio» vuelve a los precios de antes. Los que hayas cambiado después quedan como
+  están. Se deshace en el mismo equipo donde se hizo.
+- Las ventas ya anotadas no cambian.
+- Los productos con dos proveedores, como «Juan/Pedro», aparecen con el primero y al lado dice el otro.
+- La PC y el celular se pueden actualizar por separado.
+- [Sebastián] Sin cambios en el esquema ni en la sincronización: los precios viajan como cualquier producto editado. Lo que
+  hace falta para deshacer queda en `config` (`cambio_precios`), solo en ese equipo.
+
 ## 2.17.0 (27/12/2026)
 - Nuevo: «Cierre de caja» (en la PC, arriba; en el celular, en el menú). Dice cuánto efectivo tendría que haber según lo
   que se cobró, escribís cuánto hay y queda anotado si está justo, sobra o falta.

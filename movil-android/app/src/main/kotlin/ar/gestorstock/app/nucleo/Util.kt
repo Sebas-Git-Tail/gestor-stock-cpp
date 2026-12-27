@@ -247,6 +247,39 @@ fun textoPedido(productos: List<Pair<String, Int>>): String {
     return if (renglones.isEmpty()) "" else "Hola, te paso el pedido:\n" + renglones.joinToString("\n")
 }
 
+// ------------------------------------------------------------------ cambiar precios
+
+/** A cuánto se pueden redondear los precios (0 = sin redondear). */
+val REDONDEOS = listOf(10, 50, 100, 500, 1000, 0)
+
+/**
+ * El precio con el porcentaje (negativo = baja), redondeado al múltiplo más cercano de [redondeo] (0 = a centavos).
+ * El redondeo nunca da vuelta el cambio (un aumento no baja el precio) ni deja un precio en 0.
+ */
+fun precioNuevo(precio: Double, porcentaje: Double, redondeo: Double): Double {
+    val exacto = aCentavos(precio * (100.0 + porcentaje) / 100.0)
+    var nuevo = if (redondeo > 0) aCentavos(redondearComoC(exacto / redondeo) * redondeo) else exacto
+    if (nuevo <= 0) nuevo = exacto
+    if (nuevo <= 0 || (if (porcentaje >= 0) nuevo < precio else nuevo > precio)) nuevo = precio
+    return nuevo
+}
+
+/** "10 % más · Sol · Harinas" */
+fun textoCambioPrecios(porcentaje: Double, proveedor: String, categoria: String): String =
+    listOf(formatearNumero(abs(porcentaje)) + (if (porcentaje < 0) " % menos" else " % más"), proveedor, categoria)
+        .filter { it.isNotEmpty() }.joinToString(" · ")
+
+fun textoDeshecho(r: PreciosDeshechos): String =
+    when (r.vueltos) {
+        0 -> "No volvió ningún precio."
+        1 -> "Volvió 1 precio al de antes."
+        else -> "Volvieron ${r.vueltos} precios a los de antes."
+    } + when (r.distintos) {
+        0 -> ""
+        1 -> " 1 quedó como está porque se cambió después."
+        else -> " ${r.distintos} quedaron como están porque se cambiaron después."
+    }
+
 // ------------------------------------------------------------------ cierre de caja
 
 /** "Sobran $ 500", "Faltan $ 1.200" o "Justo". */

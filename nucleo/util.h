@@ -50,6 +50,13 @@ QString textoRitmo(int vendidas, int dias);                 // "3 por semana", "
 // El pedido para pegar en WhatsApp, con cada producto y cuántos (los que tienen 0 no van). Vacío si no queda ninguno
 QString textoPedido(const QList<QPair<QString, int>>& productos);
 
+// ---- cambiar precios
+// El precio con el porcentaje (negativo = baja), redondeado al múltiplo más cercano de «redondeo» (0 = a centavos).
+// El redondeo nunca da vuelta el cambio (un aumento no baja el precio) ni deja un precio en 0.
+double precioNuevo(double precio, double porcentaje, double redondeo);
+QString textoCambioPrecios(double porcentaje, const QString& proveedor, const QString& categoria);   // "10 % más · Sol · Harinas"
+QString textoDeshecho(const PreciosDeshechos& r);          // "Volvieron 34 precios. 2 quedaron como están…"
+
 // ---- cierre de caja
 QString textoDiferencia(double diferencia);                 // "Sobran $ 500", "Faltan $ 1.200", "Justo"
 // Desde cuándo contar: el último cierre o, si no hay o pasó más de una semana, hoy desde las 0 (fechas ISO con hora)

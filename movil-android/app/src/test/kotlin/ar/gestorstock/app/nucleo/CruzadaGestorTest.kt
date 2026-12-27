@@ -563,6 +563,90 @@ class CruzadaGestorTest {
         cel.cerrar()
     }
 
+    // 2.18.0: los mismos precios nuevos, con el mismo proveedor y la misma categoría en cada renglón
+    @Test fun losPreciosNuevosDanLoMismo() {
+        val azar = java.util.Random(2718)
+        val ruta = dir.root.resolve("precios.db").path
+        val s = stockEn(ruta)
+        val proveedores = listOf("Titán", "TITAN", " Molinos ", "", "Titán/Molinos", "molinos - Z", "Coca-Cola", "Titán-Pérez")
+        val categorias = listOf("Almacén", "ALMACEN", " Frutos  secos", "", "ñoquis", "Ñoquis")
+        for (i in 0 until 150) {
+            val precios = List(1 + azar.nextInt(3)) { n ->
+                Precio(if (n == 0) "" else "$n kg", when (azar.nextInt(4)) { 0 -> azar.nextInt(2000000) / 100.0; 1 -> azar.nextInt(300) / 100.0; else -> azar.nextInt(300) * 100.0 })
+            }
+            assertTrue(s.crear(prod("${listOf("Ñandú", "avena", "Ávena", "Zapallo")[i % 4]} ${i / 7}", 1, precios = precios)
+                .copy(proveedor = proveedores[azar.nextInt(proveedores.size)], categoria = categorias[azar.nextInt(categorias.size)])).ok)
+        }
+        s.cerrar()
+        val cel = stockEn(ruta)
+        val pc = Pc(ruta, conServidor = false)
+        fun f2(x: Double) = String.format(Locale.ROOT, "%.2f", x)
+        repeat(60) { vuelta ->
+            val porcentaje = if (vuelta % 3 == 0) (azar.nextInt(1990) - 990) / 10.0 else (azar.nextInt(30000) - 9900) / 100.0
+            val redondeo = REDONDEOS[vuelta % REDONDEOS.size]
+            pc.mandar("precios $porcentaje $redondeo")
+            val a = JSONArray(pc.esperar("PRECIOS"))
+            val delCelular = cel.preciosActuales().map {
+                val nuevo = precioNuevo(it.antes, porcentaje, redondeo.toDouble())
+                assertTrue("${it.antes} $porcentaje $redondeo: $nuevo", nuevo > 0 && (if (porcentaje >= 0) nuevo >= it.antes else nuevo <= it.antes))
+                listOf(it.proveedor, it.otroProveedor, it.categoria, it.producto, it.presentacion, f2(it.antes), f2(nuevo)).joinToString("|")
+            }
+            assertTrue(delCelular.size > 200)
+            assertEquals("$porcentaje $redondeo", List(a.length()) { a.getString(it) }, delCelular)
+        }
+        cel.cerrar()
+    }
+
+    @Test fun losPreciosCambiadosEnTandaViajanYSeDeshacen() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 10, "A1", listOf(Precio("500 g", 1900.0), Precio("1 kg", 3500.0))))
+        e.pc.crear(prod("Sal", 5, precios = listOf(Precio("", 800.0))))
+        e.pc.crear(prod("Té", 5, precios = listOf(Precio("", 0.0))))
+        e.emparejar()
+        fun precios(nombre: String) = e.porNombre(nombre).precios.map { it.precio }
+        // La PC los cambia, el celular los recibe y toca uno: al deshacer en la PC, ese queda
+        e.pc.orden("cambiarprecios 10 100")
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(listOf(2100.0, 3900.0), precios("Avena"))
+        assertEquals(listOf(900.0), precios("Sal"))
+        assertEquals(CambioAnterior(), e.cel.ultimoCambioPrecios())           // se deshace donde se hizo
+        assertTrue(e.cel.actualizar(e.porNombre("Sal").copy(precios = listOf(Precio("", 950.0)))).ok)
+        assertTrue(e.sincronizar().ok)
+        e.pc.mandar("deshacerprecios")
+        assertEquals("2 1", e.pc.esperar("OK"))
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(listOf(1900.0, 3500.0), precios("Avena"))
+        assertEquals(listOf(950.0), precios("Sal"))
+
+        // Y al revés
+        val cambios = e.cel.preciosActuales().map { it.copy(despues = precioNuevo(it.antes, -20.0, 50.0)) }
+        assertEquals(3, cambios.size)
+        assertTrue(e.cel.cambiarPrecios(cambios, "20 % menos").ok)
+        assertEquals(CambioAnterior(e.cel.ultimoCambioPrecios().fecha, "20 % menos", 3), e.cel.ultimoCambioPrecios())
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(listOf(1500.0, 2800.0), precios("Avena"))
+        val conLaListaVieja = e.cel.cambiarPrecios(cambios, "otra vez")
+        assertFalse(conLaListaVieja.ok)
+        assertTrue(conLaListaVieja.error, "No se cambió ninguno" in conLaListaVieja.error)
+        e.pc.orden("eliminar ${e.pc.id("Sal")}")
+        assertTrue(e.sincronizar().ok)
+        assertEquals(PreciosDeshechos(true, "", 2, 1), e.cel.deshacerCambioPrecios())
+        assertFalse(e.cel.deshacerCambioPrecios().ok)
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(listOf(1900.0, 3500.0), precios("Avena"))
+        assertEquals(10, e.porNombre("Avena").cantidad)
+
+        // Dos precios con la misma presentación: cada uno vuelve al suyo
+        assertTrue(e.cel.crear(prod("Doble", 1, precios = listOf(Precio("", 200.0), Precio("", 100.0)))).ok)
+        assertTrue(e.cel.cambiarPrecios(e.cel.preciosActuales().filter { it.producto == "Doble" }.map { it.copy(despues = it.antes + 100) }, "dos").ok)
+        assertEquals(PreciosDeshechos(true, "", 2, 0), e.cel.deshacerCambioPrecios())
+        assertEquals(listOf(200.0, 100.0), precios("Doble"))
+    }
+
     @Test fun losCierresDeCajaViajan() {
         val e = Escenario()
         e.pc.crear(prod("Avena", 100, precios = listOf(Precio("", 100.0))))

@@ -271,6 +271,29 @@ struct CierreCaja {
     double diferencia() const { return std::round((contado - esperado()) * 100.0) / 100.0 + 0.0; }   // + sobra, − falta
 };
 
+// Un precio de un producto, para cambiar varios a la vez (2.18.0, ver Stock::preciosActuales)
+struct CambioPrecio {
+    qint64 productoId = 0;
+    int orden = 0;                   // cuál de los precios del producto
+    QString producto, presentacion;
+    QString proveedor, otroProveedor;    // como en ProductoAPedir: «SOL/LUNA» va con SOL, y el otro es LUNA
+    QString categoria;
+    double antes = 0, despues = 0;
+};
+
+// El último cambio de precios hecho en este equipo, que se puede deshacer
+struct CambioAnterior {
+    QString fecha, detalle;          // vacía = no hay ninguno; "10 % más · Sol"
+    int precios = 0;
+};
+
+struct PreciosDeshechos {
+    bool ok = false;
+    QString error;
+    int vueltos = 0;
+    int distintos = 0;               // se cambiaron o se borraron después: quedan como están
+};
+
 // Un producto que conviene pedir (2.16.0, ver Stock::queComprar)
 struct ProductoAPedir {
     qint64 productoId = 0;

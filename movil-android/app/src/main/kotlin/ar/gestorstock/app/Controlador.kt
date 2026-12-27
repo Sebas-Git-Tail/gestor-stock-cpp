@@ -481,6 +481,20 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
     fun cerrarCaja(cierre: CierreCaja) = resultado(s { cerrarCaja(cierre) })
     fun borrarCierre(id: Long) = resultado(s { borrarCierre(id) })
 
+    // ================================================================ cambiar precios
+
+    private val prefsPrecios = contexto.getSharedPreferences("precios", Context.MODE_PRIVATE)
+    /** A cuánto se redondea (0 = sin redondear): queda el último elegido. */
+    var redondeoPrecios: Int
+        get() = prefsPrecios.getInt("redondeo", 100).let { if (it in REDONDEOS) it else 100 }
+        set(v) { prefsPrecios.edit().putInt("redondeo", v).apply() }
+
+    fun preciosActuales(): List<CambioPrecio> = s { preciosActuales() }
+    /** Devuelve el error ("" si salió bien). */
+    fun cambiarPrecios(cambios: List<CambioPrecio>, detalle: String) = resultado(s { cambiarPrecios(cambios, detalle) })
+    fun ultimoCambioPrecios(): CambioAnterior = s { ultimoCambioPrecios() }
+    fun deshacerCambioPrecios(): PreciosDeshechos = s { deshacerCambioPrecios() }.also { resultado(Resultado(it.ok, it.error)) }
+
     // ================================================================ qué comprar
 
     private val prefsCompras = contexto.getSharedPreferences("compras", Context.MODE_PRIVATE)

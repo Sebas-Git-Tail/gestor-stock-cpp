@@ -5,6 +5,7 @@
 #include "dialogoreportes.h"
 #include "dialogohistorial.h"
 #include "dialogocaja.h"
+#include "dialogoprecios.h"
 #include "dialogocompras.h"
 #include "dialogopendientes.h"
 #include "dialogosincronizacion.h"
@@ -29,6 +30,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScreen>
@@ -1909,6 +1911,159 @@ private slots:
         QCOMPARE(d.tabla()->rowCount(), 0);
         QVERIFY(stock_->cierresDeCaja().isEmpty() && !borrar->isEnabled());
         QVERIFY(campo("editInicial")->text().isEmpty());
+    }
+
+    void cambiarPrecios()
+    {
+        const auto poner = [&](int i, const QString& proveedor, const QString& categoria, QList<Precio> precios) {
+            Producto p = *stock_->obtener(id(i));
+            p.proveedor = proveedor;
+            p.categoria = categoria;
+            p.precios = precios;
+            QVERIFY(stock_->actualizar(p).ok);
+        };
+        const int cuantos = int(stock_->listar().size());
+        QVERIFY(cuantos >= 3);
+        for (int i = 0; i < cuantos; ++i) poner(i, "Luna", "Almacén", {{"", 1000}});
+        poner(0, "Sol", "Harinas", {{"500 g", 3200}, {"1 kg", 6000}});
+        poner(1, "Sol", "Almacén", {{"", 300}});
+        const auto precio = [&](int i, int cual = 0) { return stock_->obtener(id(i))->precios.at(cual).precio; };
+
+        // Se abre desde el menú ☰, y al cerrar la tabla de atrás queda al día
+        auto w = abrir();
+        QAction* accion = w->findChild<QAction*>("actionPrecios");
+        QVERIFY(accion && w->findChild<QToolButton*>("btnMenu")->menu()->actions().contains(accion));
+        bool abierto = false;
+        {
+            Conductor c([&](QWidget* v) { if (auto* d = qobject_cast<DialogoPrecios*>(v)) { abierto = true; d->reject(); } });
+            accion->trigger();
+        }
+        QVERIFY(abierto);
+
+        QTemporaryDir dir;
+        QSettings ajustes(dir.filePath("a.ini"), QSettings::IniFormat);
+        DialogoPrecios d(*stock_, &ajustes);
+        d.show();
+        QVERIFY(d.minimumSizeHint().width() < 1366 && d.minimumSizeHint().height() < 768 - 90);
+        auto* proveedor = d.findChild<QComboBox*>("comboProveedor");
+        auto* categoria = d.findChild<QComboBox*>("comboCategoria");
+        auto* sentido = d.findChild<QComboBox*>("comboSentido");
+        auto* redondeo = d.findChild<QComboBox*>("comboRedondeo");
+        auto* porcentaje = d.findChild<QLineEdit*>("editPorcentaje");
+        auto* cambiar = d.findChild<QPushButton*>("btnCambiar");
+        auto* deshacer = d.findChild<QPushButton*>("btnDeshacer");
+        const auto estado = [&d] { return d.findChild<QLabel*>("labelEstado")->text(); };
+        const auto celda = [&d](int f, int c) { return d.tabla()->item(f, c)->text(); };
+        const auto escribir = [&](const QString& t) { porcentaje->setFocus(); porcentaje->selectAll(); QTest::keyClicks(porcentaje, t); };
+        QCOMPARE(d.tabla()->rowCount(), cuantos + 1);                                // un renglón por precio
+        QCOMPARE(redondeo->currentData().toInt(), 100);
+        QVERIFY(!cambiar->isEnabled() && !deshacer->isEnabled());
+
+        // Las categorías son las del proveedor elegido
+        QCOMPARE(categoria->count(), 3);
+        proveedor->setCurrentIndex(proveedor->findText("Luna"));
+        QCOMPARE(categoria->count(), 2);
+        proveedor->setCurrentIndex(proveedor->findText("Sol"));
+        QCOMPARE(categoria->count(), 3);
+        QCOMPARE(d.tabla()->rowCount(), 3);
+        categoria->setCurrentIndex(categoria->findText("Harinas"));
+        QCOMPARE(d.tabla()->rowCount(), 2);
+        QVERIFY(celda(0, 0).endsWith("· 500 g"));
+        categoria->setCurrentIndex(0);
+
+        // El antes y el después, y el que queda igual por el redondeo
+        escribir("10");
+        int f500 = -1, f300 = -1;
+        for (int f = 0; f < 3; ++f) { if (celda(f, 1) == formatearPrecio(3200)) f500 = f; if (celda(f, 1) == formatearPrecio(300)) f300 = f; }
+        QVERIFY(f500 >= 0 && f300 >= 0);
+        QCOMPARE(celda(f500, 2), formatearPrecio(3500));
+        QCOMPARE(celda(f300, 2), QString("Queda igual"));
+        QCOMPARE(cambiar->text(), QString("Cambiar 2 precios"));
+        QVERIFY(estado().startsWith("Van a cambiar 2 precios. Hay 1 que queda igual"));
+        QCOMPARE(precio(0), 3200.0);                                                 // todavía no cambió nada
+        redondeo->setCurrentIndex(redondeo->findData(0));
+        QCOMPARE(celda(f300, 2), formatearPrecio(330));
+        QCOMPARE(ajustes.value("precios/redondeo").toInt(), 0);                      // se acuerda para la próxima
+        redondeo->setCurrentIndex(redondeo->findData(100));
+
+        // Lo que no se puede
+        escribir("10x");
+        QVERIFY(!cambiar->isEnabled() && estado().startsWith("Ese porcentaje no se puede"));
+        escribir("100");
+        QVERIFY(cambiar->isEnabled());
+        sentido->setCurrentIndex(1);
+        QVERIFY(!cambiar->isEnabled() && estado().contains("menos de 100"));
+        escribir("10");
+        QCOMPARE(celda(f500, 2), formatearPrecio(2900));
+        sentido->setCurrentIndex(0);
+
+        // Sin la tilde no cambia; el botón marca y desmarca todos
+        auto* marcar = d.findChild<QPushButton*>("btnMarcar");
+        marcar->click();
+        QVERIFY(!cambiar->isEnabled() && marcar->text() == "Marcar todos");
+        QCOMPARE(estado(), QString("No hay ningún precio marcado."));
+        d.tabla()->item(f300, 0)->setCheckState(Qt::Checked);
+        QVERIFY(!cambiar->isEnabled() && estado().startsWith("Con ese redondeo no cambia ninguno"));
+        d.tabla()->item(f300, 0)->setCheckState(Qt::Unchecked);
+        QCOMPARE(d.tabla()->item(f500, 0)->checkState(), Qt::Unchecked);
+        d.tabla()->item(f500, 0)->setCheckState(Qt::Checked);
+        QCOMPARE(cambiar->text(), QString("Cambiar 1 precio"));
+        QTest::keyClick(porcentaje, Qt::Key_Return);                                 // Enter no cambia ni cierra
+        QVERIFY(d.isVisible() && precio(0) == 3200.0);
+        cambiar->click();
+        QCOMPARE(precio(0), 3500.0);
+        QCOMPARE(precio(0, 1), 6000.0);
+        QCOMPARE(precio(1), 300.0);
+        QVERIFY(d.huboCambios() && deshacer->isEnabled());
+        QCOMPARE(estado(), QString("Listo: se cambió 1 precio (10 % más · Sol)."));
+        QCOMPARE(celda(f500, 1), formatearPrecio(3500));                             // la lista queda con los nuevos
+        QCOMPARE(proveedor->currentText(), QString("Sol"));
+        QVERIFY(porcentaje->text().isEmpty() && !cambiar->isEnabled());              // y no se repite sin querer
+        QCOMPARE(d.tabla()->item(f300, 0)->checkState(), Qt::Checked);
+
+        // Si el precio cambió mientras miraba (llegó del celular), avisa y muestra el de ahora
+        QString elegir, mensaje;
+        Conductor c([&](QWidget* v) {
+            auto* m = qobject_cast<QMessageBox*>(v);
+            if (!m) return;
+            mensaje = m->text() + m->informativeText();
+            for (QAbstractButton* b : m->buttons()) if (elegir.isEmpty() || b->text() == elegir) { b->click(); return; }
+        });
+        escribir("10");
+        poner(0, "Sol", "Harinas", {{"500 g", 3500}, {"1 kg", 7000}});
+        cambiar->click();
+        QVERIFY(mensaje.contains("No se cambió ninguno"));
+        QCOMPARE(precio(0), 3500.0);
+        QCOMPARE(precio(0, 1), 7000.0);
+        QCOMPARE(celda(f500 + 1, 1), formatearPrecio(7000));
+        QCOMPARE(celda(f500 + 1, 2), formatearPrecio(7700));
+
+        // Deshacer pregunta, y dice cuál fue
+        elegir = "Cancelar";
+        deshacer->click();
+        QVERIFY(mensaje.contains("10 % más · Sol: 1 precio."));
+        QCOMPARE(precio(0), 3500.0);
+        elegir = "Volver a los de antes";
+        deshacer->click();
+        QCOMPARE(precio(0), 3200.0);
+        QCOMPARE(precio(0, 1), 7000.0);
+        QCOMPARE(estado(), QString("Volvió 1 precio al de antes."));
+        QVERIFY(!deshacer->isEnabled());
+
+        // Si al recargar el proveedor se escribe distinto o ya no está, el filtro no pasa solo a «todos»
+        elegir.clear();
+        escribir("10");
+        poner(0, "SOL", "Harinas", {{"500 g", 3300}});
+        cambiar->click();
+        QCOMPARE(proveedor->currentText(), QString("SOL"));
+        QCOMPARE(d.tabla()->rowCount(), 2);
+        poner(0, "Luna", "Harinas", {{"500 g", 3400}});
+        poner(1, "Luna", "Almacén", {{"", 300}});
+        cambiar->click();
+        QCOMPARE(proveedor->currentText(), QString("SOL"));
+        QCOMPARE(d.tabla()->rowCount(), 0);
+        QVERIFY(!cambiar->isEnabled());
+        QCOMPARE(precio(0), 3400.0);
     }
 };
 

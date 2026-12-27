@@ -15,6 +15,7 @@ add_library(gsescritorio STATIC
     dialogopendientes.h dialogopendientes.cpp dialogo_pendientes.ui
     dialogocompras.h dialogocompras.cpp dialogo_compras.ui
     dialogocaja.h dialogocaja.cpp dialogo_caja.ui
+    dialogoprecios.h dialogoprecios.cpp dialogo_precios.ui
     ventanaprincipal.h ventanaprincipal.cpp main.ui
 )
 target_include_directories(gsescritorio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
