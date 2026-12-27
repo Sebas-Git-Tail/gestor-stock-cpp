@@ -1,7 +1,9 @@
 #pragma once
 #include "base.h"          // Par, ResultadoAplicar y BaseSinc (comun/sinc)
 #include "modelos.h"
+#include <QByteArray>
 #include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QPair>
 #include <QSqlDatabase>
@@ -79,6 +81,13 @@ public:
     std::optional<Producto> obtenerPorCodigo(const QString& codigo) const;   // el código exacto (lector de códigos de barras)
     Resultado fijarCantidad(qint64 id, int cantidad);  // corrección manual: queda anotada como un movimiento de stock
     Resultado ajustar(qint64 id, int delta);         // lo mismo, sumando o restando
+
+    // ---- la foto de cada producto (2.20.0): un JPG ya achicado, uno por producto
+    static constexpr int MAX_FOTO = 400 * 1024;
+    static bool fotoValida(const QByteArray& jpg);
+    QByteArray foto(qint64 id) const;                // vacía si no tiene (o todavía no llegó del otro equipo)
+    Resultado fijarFoto(qint64 id, const QByteArray& jpg);     // vacía = quitarla
+    QHash<qint64, qint64> conFoto() const;           // los productos que tienen -> un número que cambia cuando cambia la foto
 
     // ---- ventas y compras: todo o nada
     // datos: medio de pago, cliente, descuento y recargo (solo en las ventas; en las compras se ignoran)
@@ -158,7 +167,7 @@ private:
     void migrarDesdeEsquema3();                                   // 2.1.0 -> 2.2.0: uuid, marcas de cambio, columnas, movimientos
     void crearColumnasBase();
     void asegurarColumnaGanancia();
-    void pedirCierresDeCaja();                                    // 2.17.0: los que el otro equipo mandó antes de actualizar este
+    void pedirLoAnterior(const char* tabla);                      // lo que el otro equipo mandó antes de actualizar este
     void asegurarColumnasOperaciones();                           // 2.10.0: anulada, medio de pago, cliente y descuento
     bool existeTabla(const QString& nombre) const;
     QString config(const QString& clave, const QString& porDefecto = QString()) const;
@@ -177,6 +186,8 @@ private:
     QJsonObject jsonAjuste(qint64 id) const;
     QJsonObject jsonOperacion(qint64 id) const;
     QJsonObject jsonCierre(qint64 id) const;
+    QJsonObject jsonFoto(qint64 id, qint64* libre) const;         // la foto va solo si entra en lo que queda libre del mensaje
+    QJsonObject jsonPideFotos() const;                            // las que faltan (vacío si no falta ninguna)
     QHash<QString, qint64> indiceExistentes() const;
     static QString claveProducto(const QString& nombre, const QString& categoria);
     QStringList distintos(const QString& columna) const;

@@ -63,8 +63,12 @@ inline qint64 ahora() { return QDateTime::currentMSecsSinceEpoch(); }
 inline QString uuidNuevo() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 inline double aCentavos(double x) { return std::round(x * 100.0) / 100.0; }
 
-// Una fila de cierres_caja que no es un cierre: «pide-<dispositivo>» (ver Stock::pedirCierresDeCaja)
+// Una fila de cierres_caja o de fotos que no es ni un cierre ni una foto: «pide-<dispositivo>» (ver Stock::pedirLoAnterior)
 inline constexpr const char* PREFIJO_PIDE = "pide-";
+inline constexpr const char* PREFIJO_FOTO = "foto-";
+inline constexpr const char* PREFIJO_PIDE_FOTOS = "fpide-";
+// Lo que pueden sumar las fotos en un mensaje, ya en base64: cientos de una vez no entrarían en la memoria del celular
+inline constexpr qint64 FOTOS_POR_MENSAJE = 6 * 1024 * 1024;
 
 // ¿Gana la versión remota? La más nueva; si son del mismo milisegundo, decide el autor (igual en los dos lados)
 inline bool ganaRemota(qint64 modRemoto, const QString& autorRemoto, qint64 modLocal, const QString& autorLocal)

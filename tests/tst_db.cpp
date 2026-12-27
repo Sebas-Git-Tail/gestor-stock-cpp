@@ -1274,6 +1274,45 @@ private slots:
         QCOMPARE(pedido(2), QStringList());
     }
 
+    // 2.20.0: la foto de cada producto
+    void laFotoDeCadaProducto()
+    {
+        QTemporaryDir dir;
+        Stock s(dir.filePath("fotos.db"));
+        const qint64 avena = s.crear(producto("Avena", 1, {})).id, sal = s.crear(producto("Sal", 1, {})).id;
+        const QByteArray una = QByteArray("\xFF\xD8\xFF\0uno\0'", 9), otra("\xFF\xD8\xFFotra");
+        QVERIFY(s.foto(avena).isEmpty() && s.conFoto().isEmpty());
+        const qint64 antes = s.secuencia();
+        QVERIFY(s.fijarFoto(avena, {}).ok);                          // quitar la que no hay no es un cambio
+        QCOMPARE(s.secuencia(), antes);
+        QVERIFY(s.fijarFoto(avena, una).ok);
+        QCOMPARE(s.foto(avena), una);
+        QVERIFY(s.foto(sal).isEmpty());
+        const qint64 version = s.conFoto().value(avena);
+        QVERIFY(version > 0);
+        QVERIFY(s.fijarFoto(avena, otra).ok);
+        QCOMPARE(s.foto(avena), otra);
+        QVERIFY(s.conFoto().value(avena) != version);
+        // Lo que no es una foto, o pesa demasiado, no entra y queda la que había
+        QVERIFY(!s.fijarFoto(avena, "hola").ok);
+        QVERIFY(!s.fijarFoto(avena, una + QByteArray(Stock::MAX_FOTO, 'x')).ok);
+        QVERIFY(!s.fijarFoto(9999, una).ok);
+        QCOMPARE(s.foto(avena), otra);
+        // Al eliminar el producto no se ve; «Deshacer» lo trae con su foto
+        const Producto p = *s.obtener(avena);
+        QVERIFY(s.eliminar(avena).ok);
+        QVERIFY(s.conFoto().isEmpty() && !s.fijarFoto(avena, una).ok);
+        QVERIFY(s.restaurar(p).ok);
+        QCOMPARE(s.foto(avena), otra);
+        // La copia de seguridad las lleva
+        QVERIFY(s.backup(dir.filePath("copia.db")).ok);
+        QCOMPARE(Stock(dir.filePath("copia.db")).foto(avena), otra);
+        QVERIFY(s.fijarFoto(avena, {}).ok);
+        QVERIFY(s.foto(avena).isEmpty() && s.conFoto().isEmpty());
+        QVERIFY(s.fijarFoto(avena, una).ok);
+        QCOMPARE(s.foto(avena), una);
+    }
+
     // 2.19.0: cuánto sobraría, cuánta plata hay en juego y a cuánto ofrecerlo
     void rescatarLoQueVence()
     {

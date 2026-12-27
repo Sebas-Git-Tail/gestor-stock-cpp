@@ -1,5 +1,6 @@
 #pragma once
 #include "modelos.h"
+#include <QByteArray>
 #include <QDialog>
 #include <QList>
 #include <memory>
@@ -25,6 +26,12 @@ public:
     void fijarCodigo(const QString& codigo);   // producto nuevo con el código que leyó el lector
     void accept() override;           // valida antes de cerrar
 
+    // La foto se guarda aparte del producto (Stock::fijarFoto), y solo si se cambió
+    void ponerFoto(const QByteArray& jpg);          // la que ya tiene
+    bool fotoCambiada() const { return fotoCambiada_; }
+    QByteArray foto() const { return foto_; }       // vacía = sin foto
+    void usarFoto(const QString& ruta);             // la que se eligió, ya achicada
+
     // Para las pruebas
     QLineEdit* campoPropio(const QString& nombreDeColumna) const;
 
@@ -37,6 +44,9 @@ private:
     void mostrar(QWidget* campo);     // lo trae a la vista y le da el foco
     void armarColumnas(const QList<Columna>& columnas, const Producto* producto);
     void agregarFila(const QString& presentacion = QString(), const QString& precio = QString());
+    void elegirFoto();
+    void cambiarFoto(const QByteArray& jpg);
+    void mostrarFoto();
     void filaNueva();
     void quitarFila();
     bool leerPrecios(QList<Precio>* precios, QString* error) const;
@@ -49,5 +59,7 @@ private:
 
     std::unique_ptr<Ui::DialogoProducto> ui;
     qint64 idProducto_ = 0;
+    QByteArray foto_;
+    bool fotoCambiada_ = false;
     QList<CampoPropio> propias_;
 };

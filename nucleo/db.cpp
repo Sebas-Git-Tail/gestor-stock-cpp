@@ -133,6 +133,18 @@ const char* const ESQUEMA[] = {
 
     "CREATE INDEX IF NOT EXISTS idx_cierres_cambio ON cierres_caja(cambio)",
 
+    // Fotos de los productos (2.20.0): uuid = «foto-<uuid del producto>». falta = 1: se sabe que hay una (o una más nueva)
+    // pero todavía no llegó del otro equipo. «datos» va al final para que leer el resto no recorra la foto. Las versiones
+    // anteriores no conocen esta tabla y la dejan como está
+    "CREATE TABLE IF NOT EXISTS fotos ("
+    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    " uuid TEXT NOT NULL UNIQUE," COLUMNAS_SINC ","
+    " borrado INTEGER NOT NULL DEFAULT 0,"
+    " falta INTEGER NOT NULL DEFAULT 0,"
+    " datos BLOB)",
+
+    "CREATE INDEX IF NOT EXISTS idx_fotos_cambio ON fotos(cambio)",
+
     // Dispositivos emparejados
     "CREATE TABLE IF NOT EXISTS pares ("
     " dispositivo TEXT PRIMARY KEY,"
@@ -226,7 +238,7 @@ Stock::Stock(const QString& ruta)
         const int version = valor(db_, "PRAGMA user_version").toInt();
         if (version > VERSION_ESQUEMA)
             throw ErrorBD("La base es de una versión más nueva del programa. Actualizá Gestor de Stock.");
-        const bool sinCierres = !existeTabla(QStringLiteral("cierres_caja"));
+        const bool sinCierres = !existeTabla(QStringLiteral("cierres_caja")), sinFotos = !existeTabla(QStringLiteral("fotos"));
         if (existeTabla(QStringLiteral("productos")) && version < 4) {      // base de la 2.1.0 o anterior
             if (ruta != QLatin1String(":memory:")) {
                 // Por las dudas: copia de la base tal como estaba, antes de rehacerla
@@ -254,7 +266,8 @@ Stock::Stock(const QString& ruta)
         }
         asegurarColumnaGanancia();
         asegurarColumnasOperaciones();
-        if (sinCierres) pedirCierresDeCaja();
+        if (sinCierres) pedirLoAnterior("cierres_caja");
+        if (sinFotos) pedirLoAnterior("fotos");
         abierta_ = true;
     } catch (const std::exception& e) {
         errorApertura_ = QString::fromUtf8(e.what());
@@ -452,15 +465,16 @@ void Stock::asegurarColumnasOperaciones()
     t.confirmar();
 }
 
-// 2.17.0: si el otro equipo se actualizó antes, sus cierres de caja ya pudieron pasar por acá sin que se guardaran, y
-// no los vuelve a mandar. Esta fila (que no es un cierre: va marcada como borrada) se los pide: el que la recibe
-// contesta con todos los suyos en la misma sincronización (ver aplicarCambios). Sin equipos emparejados no hace falta.
-void Stock::pedirCierresDeCaja()
+// Una tabla nueva (cierres_caja, 2.17.0; fotos, 2.20.0): si el otro equipo se actualizó antes, lo suyo ya pudo pasar por
+// acá sin que se guardara, y no lo vuelve a mandar. Esta fila (que no es un cierre ni una foto: va marcada como borrada)
+// se lo pide: el que la recibe contesta con todo lo que tiene (ver aplicarCambios). Sin equipos emparejados no hace falta.
+void Stock::pedirLoAnterior(const char* tabla)
 {
     if (valor(db_, "SELECT COUNT(*) FROM pares").toInt() == 0) return;
     Transaccion t(db_);
-    const QSqlQuery q = consulta(db_, "INSERT INTO cierres_caja (uuid, borrado) VALUES (?, 1)", {QLatin1String(PREFIJO_PIDE) + dispositivo_});
-    marcar("cierres_caja", q.lastInsertId().toLongLong());
+    const QSqlQuery q = consulta(db_, QStringLiteral("INSERT INTO %1 (uuid, borrado) VALUES (?, 1)").arg(QLatin1String(tabla)),
+                                 {QLatin1String(PREFIJO_PIDE) + dispositivo_});
+    marcar(tabla, q.lastInsertId().toLongLong());
     t.confirmar();
 }
 
@@ -959,6 +973,56 @@ Resultado Stock::restaurar(const Producto& p)
         return {true, QString(), id};
     } catch (const std::exception& e) {
         return {false, mensajeDeError(e), p.id};
+    }
+}
+
+// ====================================================================== fotos
+
+bool Stock::fotoValida(const QByteArray& jpg)
+{
+    return jpg.size() <= MAX_FOTO && jpg.startsWith("\xFF\xD8\xFF");
+}
+
+QByteArray Stock::foto(qint64 id) const
+{
+    try {
+        return valor(db_, "SELECT f.datos FROM fotos f JOIN productos p ON f.uuid = 'foto-' || p.uuid WHERE p.id = ? AND f.borrado = 0", {id}).toByteArray();
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+QHash<qint64, qint64> Stock::conFoto() const
+{
+    QHash<qint64, qint64> fotos;
+    try {
+        // Mientras falta la nueva se ve la anterior: tiene que ser otro número que cuando llegue
+        QSqlQuery q = consulta(db_, "SELECT p.id, f.modificado - f.falta FROM fotos f JOIN productos p ON f.uuid = 'foto-' || p.uuid "
+                                    "WHERE f.borrado = 0 AND p.borrado = 0 AND f.datos IS NOT NULL");
+        while (q.next()) fotos.insert(q.value(0).toLongLong(), q.value(1).toLongLong());
+    } catch (const std::exception&) {
+    }
+    return fotos;
+}
+
+Resultado Stock::fijarFoto(qint64 id, const QByteArray& jpg)
+{
+    if (!jpg.isEmpty() && !fotoValida(jpg)) return {false, QStringLiteral("Esa foto no sirve: tiene que ser un JPG de menos de 400 KB."), id};
+    try {
+        Transaccion t(db_);
+        const QString producto = valor(db_, "SELECT uuid FROM productos WHERE id = ? AND borrado = 0", {id}).toString();
+        if (producto.isEmpty()) return {false, QStringLiteral("El producto ya no existe."), id};
+        const QString uuid = QLatin1String(PREFIJO_FOTO) + producto;
+        const QVariant datos = jpg.isEmpty() ? QVariant(QMetaType(QMetaType::QByteArray)) : QVariant(jpg);
+        QVariant fila = valor(db_, "SELECT id FROM fotos WHERE uuid = ?", {uuid});
+        if (fila.isValid()) consulta(db_, "UPDATE fotos SET datos = ?, borrado = ?, falta = 0 WHERE id = ?", {datos, jpg.isEmpty() ? 1 : 0, fila});
+        else if (jpg.isEmpty()) return {true, QString(), id};      // no tenía
+        else fila = consulta(db_, "INSERT INTO fotos (uuid, datos) VALUES (?, ?)", {uuid, datos}).lastInsertId();
+        marcar("fotos", fila.toLongLong());
+        t.confirmar();
+        return {true, QString(), id};
+    } catch (const std::exception& e) {
+        return {false, QString::fromUtf8(e.what()), id};
     }
 }
 

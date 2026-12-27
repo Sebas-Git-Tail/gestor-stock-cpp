@@ -10,6 +10,7 @@
 #include "dialogocompras.h"
 #include "dialogopendientes.h"
 #include "dialogosincronizacion.h"
+#include "fotos.h"
 #include "portapapeles.h"
 #include "sincronizacion.h"
 #include "util.h"
@@ -17,7 +18,11 @@
 #include <QAbstractItemView>
 #include <QClipboard>
 #include <QCompleter>
+#include <QColorSpace>
+#include <QImageWriter>
 #include <QMimeData>
+#include <QPainter>
+#include <QRandomGenerator>
 #include <QStatusBar>
 #include <QCalendarWidget>
 #include <QCheckBox>
@@ -760,6 +765,120 @@ private slots:
         QCOMPARE(g.cantidad, cantidadInicial + 7);
         const int col = columnaConTitulo(*w, "Marca");
         QCOMPARE(w->tabla()->model()->index(w->filaDe(elegido), col).data().toString(), QString("Krocante"));   // y la tabla se actualizó
+    }
+
+    // ---------------------------------------------------------------- la foto (2.20.0)
+    void laFotoSeAchicaSeEnderezaYNoLlevaLosDatosDeLaCamara()
+    {
+        QTemporaryDir dir;
+        // Como la del celular: acostada, con el giro anotado aparte. Arriba a la izquierda (derecha ya girada) hay rojo
+        QImage grande(3000, 2000, QImage::Format_RGB32);
+        grande.fill(Qt::blue);
+        QPainter(&grande).fillRect(0, 0, 1500, 1000, Qt::red);
+        QImageWriter escribir(dir.filePath("una.jpg"), "jpg");
+        escribir.setText("Comment", "dato secreto");
+        escribir.setTransformation(QImageIOHandler::TransformationRotate90);
+        QVERIFY(escribir.write(grande));
+        QString error;
+        QByteArray jpg = achicarFoto(dir.filePath("una.jpg"), &error);
+        QVERIFY2(!jpg.isEmpty(), qPrintable(error));
+        QVERIFY(!jpg.contains("secreto") && !jpg.contains("Exif"));
+        QImage foto = QImage::fromData(jpg);
+        QCOMPARE(foto.size(), QSize(533, 800));
+        QVERIFY(QColor(foto.pixel(500, 40)).red() > 200);                              // el rojo, arriba a la derecha
+        QVERIFY(QColor(foto.pixel(30, 40)).blue() > 200);
+        // Transparente y chica: en blanco y del mismo tamaño
+        QImage transparente(100, 50, QImage::Format_ARGB32);
+        transparente.fill(Qt::transparent);
+        QVERIFY(transparente.save(dir.filePath("dos.png")));
+        foto = QImage::fromData(achicarFoto(dir.filePath("dos.png"), &error));
+        QCOMPARE(foto.size(), QSize(100, 50));
+        QCOMPARE(QColor(foto.pixel(50, 25)), QColor(Qt::white));
+        // Con los colores amplios de los celulares nuevos (Display P3): se pasan a los de siempre
+        QImage p3(100, 100, QImage::Format_RGB32);
+        p3.fill(QColor(200, 100, 100));
+        p3.setColorSpace(QColorSpace::DisplayP3);
+        QVERIFY(p3.save(dir.filePath("p3.png")));
+        foto = QImage::fromData(achicarFoto(dir.filePath("p3.png"), &error));
+        QVERIFY(QColor(foto.pixel(50, 50)).red() > 208);
+        // Una con mucho detalle, de lo que más pesa, entra igual
+        QImage ruido(1600, 1600, QImage::Format_RGB32);
+        QRandomGenerator azar(1);
+        for (int y = 0; y < ruido.height(); ++y) azar.fillRange(reinterpret_cast<quint32*>(ruido.scanLine(y)), ruido.width());
+        QVERIFY(ruido.save(dir.filePath("ruido.png")));
+        jpg = achicarFoto(dir.filePath("ruido.png"), &error);
+        QVERIFY(Stock::fotoValida(jpg));
+        QVERIFY(!jpg.isEmpty());
+        // Lo que no es una foto
+        QFile f(dir.filePath("no.jpg"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hola");
+        f.close();
+        error.clear();
+        QVERIFY(achicarFoto(f.fileName(), &error).isEmpty() && !error.isEmpty());
+    }
+
+    void laFotoSeEligeSeVeYSeQuitaDesdeElEditor()
+    {
+        QTemporaryDir dir;
+        QImage una(600, 400, QImage::Format_RGB32);
+        una.fill(Qt::darkGreen);
+        QVERIFY(una.save(dir.filePath("una.png")));
+        auto w = abrir();
+        const qint64 elegido = id(3);
+        w->seleccionar({elegido}, elegido);
+        // Una vuelta por el editor; `accion` elige, quita o nada
+        const auto editar = [&](const std::function<void(DialogoProducto*)>& accion, bool aceptar = true) {
+            bool hecho = false;
+            Conductor c([&](QWidget* ventana) {
+                auto* d = qobject_cast<DialogoProducto*>(ventana);
+                if (!d || hecho) return;
+                hecho = true;
+                accion(d);
+                if (aceptar) d->accept(); else d->reject();
+            });
+            w->editar();
+            QVERIFY(hecho);
+        };
+        const auto quitar = [](DialogoProducto* d) { return d->findChild<QPushButton*>("btnQuitarFoto"); };
+        const auto ver = [](DialogoProducto* d) { return d->findChild<QPushButton*>("btnVerFoto"); };
+        editar([&](DialogoProducto* d) {
+            QVERIFY(ver(d)->isHidden() && quitar(d)->isHidden());
+            d->usarFoto(dir.filePath("una.png"));
+            QVERIFY(!ver(d)->isHidden() && !quitar(d)->isHidden());
+        }, false);
+        QVERIFY(stock_->foto(elegido).isEmpty());                                      // con «Cancelar» no se guarda
+        editar([&](DialogoProducto* d) { d->usarFoto(dir.filePath("una.png")); });
+        const QByteArray guardada = stock_->foto(elegido);
+        QCOMPARE(QImage::fromData(guardada).size(), QSize(600, 400));
+        const qint64 cambio = stock_->conFoto().value(elegido);
+        editar([&](DialogoProducto* d) {
+            QVERIFY(!ver(d)->isHidden());
+            QCOMPARE(ver(d)->iconSize(), QSize(96, 64));
+        });
+        QCOMPARE(stock_->conFoto().value(elegido), cambio);                            // sin tocarla no se vuelve a guardar
+        // Al dejar el mouse sobre el nombre, la foto y la nota (con sus signos)
+        Producto p = *stock_->obtener(elegido);
+        p.notas = "a < b & c";
+        QVERIFY(stock_->actualizar(p).ok);
+        w->refrescar();
+        auto* tabla = w->tabla();
+        tabla->scrollTo(tabla->model()->index(w->filaDe(elegido), 0), QAbstractItemView::PositionAtTop);
+        const auto cartel = [&](int columna) {
+            const QPoint punto = tabla->visualRect(tabla->model()->index(w->filaDe(elegido), columna)).center();
+            QToolTip::hideText();
+            QHelpEvent e(QEvent::ToolTip, punto, tabla->viewport()->mapToGlobal(punto));
+            QApplication::sendEvent(tabla->viewport(), &e);
+            return QToolTip::text();
+        };
+        const QString enNombre = cartel(columnaConTitulo(*w, "Nombre"));
+        QVERIFY(enNombre.startsWith("<img src=\"data:image/jpeg;base64,") && enNombre.contains("width=\"260\" height=\"173\""));
+        QVERIFY(enNombre.endsWith("a &lt; b &amp; c"));
+        QVERIFY(!cartel(columnaConTitulo(*w, "Código")).contains("<img"));
+        QToolTip::hideText();
+        editar([&](DialogoProducto* d) { quitar(d)->click(); QVERIFY(ver(d)->isHidden()); });
+        QVERIFY(stock_->foto(elegido).isEmpty());
+        QVERIFY(!cartel(columnaConTitulo(*w, "Nombre")).contains("<img"));
     }
 
     void guardarOtrosCambiosNoPisaLasVentasHechasMientrasLaVentanaEstabaAbierta()

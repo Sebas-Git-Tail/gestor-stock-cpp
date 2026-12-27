@@ -30,7 +30,7 @@ import java.time.format.DateTimeFormatter
 
 /** Un renglón de la lista de productos. estado: 0 normal, 1 stock bajo, 2 por vencer, 3 vencido. */
 data class FilaProducto(val id: Long, val nombre: String, val precios: String, val cantidad: Int, val detalle: String,
-                        val estado: Int, val notas: String)
+                        val estado: Int, val notas: String, val foto: Long = 0)      // foto: su versión, 0 = no tiene
 
 /** Lo que muestra el editor, todo como texto (como lo escribe la persona). */
 data class Formulario(
@@ -47,6 +47,9 @@ data class Formulario(
     val precios: List<Pair<String, String>> = emptyList(),   // presentación, precio
     val extra: Map<String, String> = emptyMap(),             // uuid de la columna propia -> texto
 )
+
+/** La foto que se cambió en el editor (null = se quitó). */
+class FotoNueva(val jpg: ByteArray?)
 
 /** Una línea de venta o compra como la arma la pantalla (el precio, como texto). */
 data class LineaPantalla(val id: Long, val cantidad: Int, val presentacion: String, val precio: String)
@@ -179,6 +182,7 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
         val conVence = s { columnaActiva(CLAVE_VENCIMIENTO) }
         val conMinimo = s { columnaActiva(CLAVE_STOCK_MIN) }
         val lista = s { listar(busqueda.simplificado()) }
+        val fotos = s { conFoto() }
         var bajos = 0
         var vencidos = 0
         productos = lista.map { p ->
@@ -209,7 +213,7 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
                 if (v.isNotEmpty() && c.clave != CLAVE_VENCIMIENTO) detalle += "${c.nombre}: $v"
             }
             if (vence.isNotEmpty()) detalle += "Vence: $vence"
-            FilaProducto(p.id, p.nombre, textoPrecios(p.precios), p.cantidad, detalle.joinToString(" · "), estado, p.notas)
+            FilaProducto(p.id, p.nombre, textoPrecios(p.precios), p.cantidad, detalle.joinToString(" · "), estado, p.notas, fotos[p.id] ?: 0)
         }
         val r = mutableListOf("${lista.size} productos")
         if (conMinimo) r += "$bajos con stock bajo"
@@ -258,7 +262,10 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
         )
     }
 
-    fun guardarProducto(d: Formulario): String {
+    fun foto(id: Long): ByteArray? = s { foto(id) }
+
+    /** [foto]: la que se cambió en el editor; null si no se tocó. */
+    fun guardarProducto(d: Formulario, foto: FotoNueva? = null): String {
         val nombre = d.nombre.trim()
         if (nombre.isEmpty()) return "El producto necesita un nombre."
 
@@ -296,11 +303,21 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
             cantidad = cantidad, stockMinimo = minimo, vencimiento = vencimiento, medidaBolsa = d.medidaBolsa.trim(),
             notas = d.notas.trim(), precios = precios, extra = extra,
         )
-        if (p.id == 0L) return resultado(s { crear(p) })                  // la cantidad es el stock inicial
-        val antes = s { obtener(p.id) }
-        var r = s { actualizar(p) }
-        if (r.ok && antes != null && antes.cantidad != p.cantidad) r = s { fijarCantidad(p.id, p.cantidad) }   // solo si la cambió la persona
-        return resultado(r)
+        var r: Resultado
+        if (p.id == 0L) {
+            r = s { crear(p) }                                            // la cantidad es el stock inicial
+        } else {
+            val antes = s { obtener(p.id) }
+            r = s { actualizar(p) }
+            if (r.ok && antes != null && antes.cantidad != p.cantidad) r = s { fijarCantidad(p.id, p.cantidad) }   // solo si la cambió la persona
+        }
+        // El producto ya quedó guardado: si falla la foto se avisa, pero no se lo vuelve a crear
+        var aviso = "Producto guardado"
+        if (r.ok && foto != null) {
+            val deLaFoto = s { fijarFoto(if (p.id == 0L) r.id else p.id, foto.jpg) }
+            if (!deLaFoto.ok) aviso = "El producto se guardó, pero la foto no: " + deLaFoto.error
+        }
+        return resultado(r).also { if (it.isEmpty()) avisar(aviso) }        // un solo aviso: el segundo taparía al primero
     }
 
     /** Se borra ya (y le llega a la PC); «Deshacer» lo trae de vuelta con sus datos, hasta el próximo. */

@@ -3,6 +3,19 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.20.0 (27/12/2026)
+- Nuevo: cada producto puede tener su foto. En el celular, abrí el producto y tocá «Sacar foto» o «De la galería», y después
+  «Guardar». En la PC, editá el producto y tocá «Elegir foto…», abajo de las notas.
+- En el celular, la foto aparece en la lista, al lado de la cantidad. En la PC se ve al dejar el mouse quieto sobre el nombre.
+- Tocando la foto en el producto se ve en grande. Con «Quitar» se saca.
+- Las fotos pasan solas de un equipo al otro al sincronizar. Para eso, la PC y el celular tienen que tener esta versión. Se
+  pueden actualizar en cualquier orden: las que saques antes llegan después.
+- Se guarda una copia chica de cada foto, sin la ubicación.
+- [Sebastián] Tabla nueva `fotos` en la misma base; el esquema sigue en 4 y las versiones anteriores la dejan como está. Son
+  JPG de 800 px como mucho, de unos 50 a 100 KB. Van hasta 6 MB de fotos por mensaje: si hay más de 200 nuevas de golpe, el
+  resto llega en la sincronización siguiente. Con unas 300 fotos la base pasa los 25 MB y Google deja de respaldar la app del
+  celular; las copias de la PC las llevan todas. Las copias diarias del celular ya no van al respaldo de Google.
+
 ## 2.19.0 (27/12/2026)
 - Nuevo: «Rescatar lo que vence» (en la PC y en el celular, en el menú y en los avisos). Muestra lo que está por vencer,
   cuántos quedarían sin vender al ritmo de ahora y cuánta plata hay en juego.

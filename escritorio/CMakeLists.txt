@@ -6,6 +6,7 @@ add_library(gsescritorio STATIC
     xlsxlector.h xlsxlector.cpp
     importarexcel.h importarexcel.cpp
     portapapeles.h portapapeles.cpp
+    fotos.h fotos.cpp
     dialogoproducto.h dialogoproducto.cpp dialogo_producto.ui
     dialogooperacion.h dialogooperacion.cpp dialogo_operacion.ui
     dialogocolumnas.h dialogocolumnas.cpp dialogo_columnas.ui

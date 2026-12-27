@@ -8,6 +8,7 @@ import com.sebastian.comun.sinc.ClienteSinc
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -79,7 +80,8 @@ class CruzadaGestorTest {
         fun comprar(vararg lineas: Triple<Long, Int, Double>) =
             orden("operar compra " + JSONObject().put("lineas", JSONArray(lineas.map { JSONObject().put("id", it.first).put("c", it.second).put("pr", it.third) })))
 
-        fun salir() { mandar("salir"); proceso.waitFor(5, TimeUnit.SECONDS) }
+        // Se cierra también su entrada: si no, el hilo que la lee no lo deja terminar y se esperaban los 5 s enteros
+        fun salir() { mandar("salir"); proceso.outputStream.close(); proceso.waitFor(5, TimeUnit.SECONDS) }
     }
 
     private val procesos = mutableListOf<Process>()
@@ -718,6 +720,106 @@ class CruzadaGestorTest {
         assertTrue(e.sincronizar().ok)
         e.iguales()
         assertEquals(1, e.pc.resumen().count { it.startsWith("caja|") })
+    }
+
+    /** Con pinta de JPG y del tamaño pedido; distinta para cada semilla. */
+    private fun fotoDe(semilla: Int, bytes: Int = 2000) = ByteArray(bytes).also { java.util.Random(semilla.toLong()).nextBytes(it) }
+        .also { it[0] = -1; it[1] = -40; it[2] = -1 }
+    private fun base64(b: ByteArray) = java.util.Base64.getEncoder().encodeToString(b)
+    private fun fotosDe(pc: Pc): List<String> { pc.mandar("fotos"); val a = JSONArray(pc.esperar("FOTOS")); return List(a.length()) { a.getString(it) } }
+    private fun fotosDe(s: Stock): List<String> {
+        val con = s.conFoto()
+        return s.listar().filter { it.id in con }.map { p ->
+            p.nombre + "|" + java.security.MessageDigest.getInstance("MD5").digest(s.foto(p.id)!!).joinToString("") { "%02x".format(it) }
+        }.sorted()
+    }
+
+    // 2.20.0
+    @Test fun lasFotosViajan() {
+        val e = Escenario()
+        for (n in listOf("Avena", "Sal", "Té")) e.pc.crear(prod(n, 1))
+        e.pc.orden("foto ${e.pc.id("Avena")} ${base64(fotoDe(1))}")
+        e.emparejar()
+        assertEquals(1, e.cel.conFoto().size)
+        assertArrayEquals(fotoDe(1), e.cel.foto(e.porNombre("Avena").id))
+        assertTrue(e.cel.fijarFoto(e.porNombre("Sal").id, fotoDe(2)).ok)
+        assertTrue(e.cel.fijarFoto(e.porNombre("Té").id, fotoDe(5, Stock.MAX_FOTO)).ok)
+        assertTrue(e.sincronizar().ok)
+        assertEquals(3, fotosDe(e.pc).size)
+        assertEquals(fotosDe(e.pc), fotosDe(e.cel))
+        // Las dos cambian la misma: gana la última. Y otra se quita
+        e.pc.orden("foto ${e.pc.id("Avena")} ${base64(fotoDe(3))}")
+        Thread.sleep(5)
+        assertTrue(e.cel.fijarFoto(e.porNombre("Avena").id, fotoDe(4)).ok)
+        e.pc.orden("foto ${e.pc.id("Sal")}")
+        assertTrue(e.sincronizar().ok)
+        assertEquals(2, fotosDe(e.pc).size)
+        assertEquals(fotosDe(e.pc), fotosDe(e.cel))
+        assertArrayEquals(fotoDe(4), e.cel.foto(e.porNombre("Avena").id))
+        val r = e.sincronizar()
+        assertEquals(0, r.recibidas + r.enviadas)
+        // Cada fila quedó idéntica en los dos lados
+        val filasPc = e.pc.cambios()
+        val filasCel = e.cel.filasPorUuid(List(filasPc.length()) { filasPc.getJSONObject(it).getString("u") })
+        assertEquals(filasPc.length(), filasCel.length())
+        for (i in 0 until filasPc.length()) assertJsonIgual(filasPc.getJSONObject(i), filasCel.getJSONObject(i))
+    }
+
+    // Más de las que entran en una sincronización (4 vueltas de 6 MB): el resto llega en la siguiente, sin perder ninguna
+    @Test fun muchasFotosVanEnTandas() {
+        val cuantas = 200
+        for (delCelular in listOf(true, false)) {
+            val e = Escenario()
+            for (i in 0 until cuantas) {
+                val foto = fotoDe(i, 100000)
+                if (delCelular) assertTrue(e.cel.fijarFoto(e.cel.crear(prod("P$i")).id, foto).ok)
+                else e.pc.orden("foto ${e.pc.crear(prod("P$i"))} ${base64(foto)}")
+            }
+            e.emparejar()
+            val primera = if (delCelular) fotosDe(e.pc).size else fotosDe(e.cel).size
+            assertTrue("$delCelular: $primera", primera in 100 until cuantas)
+            assertTrue(e.sincronizar().ok)
+            assertEquals(cuantas, fotosDe(e.pc).size)
+            assertEquals(fotosDe(e.pc), fotosDe(e.cel))
+            val r = e.sincronizar()
+            assertEquals(0, r.recibidas + r.enviadas)
+        }
+    }
+
+    // Uno de los dos no conocía las fotos cuando el otro ya las tenía, y se actualizó después
+    @Test fun lasFotosLleganAlQueSeActualizaDespues() {
+        for (tarde in listOf("cel", "pc")) {
+            val rutaPc = dir.root.resolve("pc_foto_$tarde.db").path
+            val rutaCel = dir.root.resolve("cel_foto_$tarde.db").path
+            var pc = Pc(rutaPc)
+            var cel = stockEn(rutaCel)
+            pc.crear(prod("Avena", 1))
+            pc.mandar("codigo")
+            assertTrue(ClienteSinc(cel, PERFIL_GESTOR.copy(puerto = pc.puerto)).emparejar("127.0.0.1", pc.puerto, pc.esperar("CODIGO")).ok)
+            pc.esperar("SINCRONIZADO")
+            if (tarde == "pc") assertTrue(cel.fijarFoto(cel.listar().single().id, fotoDe(9)).ok)
+            else pc.orden("foto ${pc.id("Avena")} ${base64(fotoDe(9))}")
+            fun sincronizar(): ClienteSinc.Resultado {
+                val p = cel.pares().single()
+                cel.guardarPar(p.copy(host = "127.0.0.1", puerto = pc.puerto))
+                val s = ClienteSinc(cel, PERFIL_GESTOR.copy(puerto = pc.puerto)).sincronizar(p.dispositivo)
+                assertTrue("$tarde: ${s.mensaje}", s.ok)
+                pc.esperar("SINCRONIZADO")
+                return s
+            }
+            sincronizar()
+            cel.cerrar()
+            pc.salir()
+            sqlCrudo(if (tarde == "pc") rutaPc else rutaCel, "DROP TABLE fotos")       // como lo deja una 2.19
+            pc = Pc(rutaPc)
+            cel = stockEn(rutaCel)
+            sincronizar()
+            assertEquals(tarde, 1, fotosDe(pc).size)
+            assertEquals(tarde, fotosDe(pc), fotosDe(cel))
+            assertEquals(tarde, 0, sincronizar().let { it.recibidas + it.enviadas })
+            cel.cerrar()
+            pc.salir()
+        }
     }
 
     // Uno de los dos no conocía los cierres cuando el otro ya los hacía, y se actualizó después

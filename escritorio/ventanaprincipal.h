@@ -6,6 +6,7 @@
 #include <QVector>
 #include <memory>
 
+class DialogoProducto;
 class QLabel;
 class QToolButton;
 class QPushButton;
@@ -52,6 +53,7 @@ public slots:
     void agregar();
     void agregar(const QString& codigo);   // producto nuevo con ese código ya puesto
     void editar();
+    void guardarFoto(qint64 id, const DialogoProducto& dlg);
     void eliminar();
     void venta();
     void compra();
@@ -73,7 +75,7 @@ public slots:
 
 protected:
     void closeEvent(QCloseEvent* evento) override;
-    bool eventFilter(QObject* objeto, QEvent* evento) override;   // Ctrl+C / Ctrl+V sobre la tabla
+    bool eventFilter(QObject* objeto, QEvent* evento) override;   // Ctrl+C / Ctrl+V y la foto, sobre la tabla
 
 private:
     void armarTabla();

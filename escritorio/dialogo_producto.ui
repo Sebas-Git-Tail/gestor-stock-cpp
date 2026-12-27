@@ -244,6 +244,54 @@
          </property>
         </widget>
        </item>
+       <item row="10" column="0">
+        <widget class="QLabel" name="labelFoto">
+         <property name="text">
+          <string>Foto</string>
+         </property>
+        </widget>
+       </item>
+       <item row="10" column="1">
+        <layout class="QHBoxLayout" name="layoutFoto">
+         <item>
+          <widget class="QPushButton" name="btnVerFoto">
+           <property name="toolTip">
+            <string>Ver la foto en grande</string>
+           </property>
+           <property name="flat">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnElegirFoto">
+           <property name="text">
+            <string>Elegir foto…</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnQuitarFoto">
+           <property name="text">
+            <string>Quitar</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="espacioFoto">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </item>
       </layout>
      </widget>
     </widget>
@@ -274,6 +322,9 @@
   <tabstop>dateVencimiento</tabstop>
   <tabstop>spinStockMinimo</tabstop>
   <tabstop>textNotas</tabstop>
+  <tabstop>btnVerFoto</tabstop>
+  <tabstop>btnElegirFoto</tabstop>
+  <tabstop>btnQuitarFoto</tabstop>
  </tabstops>
  <resources/>
  <connections>

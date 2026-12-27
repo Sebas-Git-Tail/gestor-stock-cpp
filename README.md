@@ -20,6 +20,7 @@ Built for a real health-food shop that sells the same product in several sizes a
 - **Reports**: sales, purchases and estimated profit by day, week, month, year or date range; best sellers.
 - **What to buy**: from weekly sales and what is left, it builds an order for each supplier, ready to send over WhatsApp.
 - **Cash count**: at closing time it tells how much cash there should be, you type how much there is, and the difference is kept.
+- **Product photos**: taken with the phone, they show up on the PC too.
 - **History** of every sale and purchase, with returns (an undo that keeps the record).
 - **Barcodes**: a USB scanner on the PC; the phone camera on Android.
 - **Excel import**, CSV export, copy/paste rows to and from spreadsheets, daily automatic backups.
@@ -70,6 +71,7 @@ La hice para una dietética real, que vende el mismo producto en varios tamaños
 - **Cierre de caja**: dice cuánto efectivo tendría que haber, escribís cuánto hay y queda anotada la diferencia.
 - **Cambiar precios**: sube o baja un porcentaje los de un proveedor o una categoría, con redondeo, viendo antes cómo queda cada uno. Se puede deshacer.
 - **Rescatar lo que vence**: cuánta plata hay en juego en lo que está por vencer y a cuánto ofrecerlo sin bajar del costo.
+- **Foto de cada producto**: se saca con el celular y aparece también en la PC.
 - **Ventas pendientes de cobro**: el cliente se lleva los productos y paga después. Baja el stock en el momento y suma en los reportes el día que se cobra.
 - **Historial** de cada venta y compra, con devoluciones (se anulan sin borrar el registro).
 - **Códigos de barras**: lector USB en la PC y cámara en el celular.

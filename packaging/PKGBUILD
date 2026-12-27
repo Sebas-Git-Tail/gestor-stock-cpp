@@ -5,7 +5,7 @@
 # Si querés ícono, poné tu Logo.svg en data/ antes de construir.
 
 pkgname=gestor-stock
-pkgver=2.19.0
+pkgver=2.20.0
 pkgrel=1
 pkgdesc="Gestor de stock simple hecho con Qt6/C++ y SQLite"
 arch=('x86_64')
@@ -21,6 +21,7 @@ makedepends=(
 )
 optdepends=(
     'qt6-translations: botones estándar (Aceptar, Cancelar, Sí, No...) en español'
+    'qt6-imageformats: elegir fotos .webp para los productos'
     'polkit: instalar las actualizaciones y las otras apps desde la ventana (pkexec)'
 )
 

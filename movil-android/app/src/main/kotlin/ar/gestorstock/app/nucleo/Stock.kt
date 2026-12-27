@@ -20,6 +20,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Base64
 import java.util.TreeMap
 import java.util.UUID
 
@@ -74,6 +75,11 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                 " efectivo REAL NOT NULL DEFAULT 0, salidas REAL NOT NULL DEFAULT 0, contado REAL NOT NULL DEFAULT 0," +
                 " queda REAL NOT NULL DEFAULT 0, nota TEXT NOT NULL DEFAULT ''," + COLUMNAS_SINC + ", borrado INTEGER NOT NULL DEFAULT 0)",
             "CREATE INDEX IF NOT EXISTS idx_cierres_cambio ON cierres_caja(cambio)",
+            // Fotos de los productos (2.20.0): uuid = «foto-<uuid del producto>». falta = 1: se sabe que hay una (o una más
+            // nueva) pero todavía no llegó de la PC. Las versiones anteriores no conocen esta tabla y la dejan como está
+            "CREATE TABLE IF NOT EXISTS fotos ( id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL UNIQUE," + COLUMNAS_SINC + "," +
+                " borrado INTEGER NOT NULL DEFAULT 0, falta INTEGER NOT NULL DEFAULT 0, datos BLOB)",
+            "CREATE INDEX IF NOT EXISTS idx_fotos_cambio ON fotos(cambio)",
             "CREATE TABLE IF NOT EXISTS pares ( dispositivo TEXT PRIMARY KEY, nombre TEXT NOT NULL DEFAULT ''," +
                 " secreto TEXT NOT NULL, host TEXT NOT NULL DEFAULT '', puerto INTEGER NOT NULL DEFAULT 0," +
                 " enviado INTEGER NOT NULL DEFAULT 0, recibido INTEGER NOT NULL DEFAULT 0, ultima_sinc TEXT NOT NULL DEFAULT '')",
@@ -116,7 +122,15 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             "SELECT id, uuid, codigo, nombre, categoria, cantidad, stock_minimo, proveedor, vencimiento, medida_bolsa, notas FROM productos "
         private const val SELECT_COLUMNA = "SELECT id, uuid, clave, nombre, tipo, orden, visible FROM columnas "
 
-        private const val PREFIJO_PIDE = "pide-"           // no es un cierre: ver pedirCierresDeCaja
+        const val MAX_FOTO = 400 * 1024
+        fun fotoValida(jpg: ByteArray) = jpg.size <= MAX_FOTO && jpg.size > 3 &&
+            jpg[0] == 0xFF.toByte() && jpg[1] == 0xD8.toByte() && jpg[2] == 0xFF.toByte()
+
+        private const val PREFIJO_PIDE = "pide-"           // no es un cierre ni una foto: ver pedirLoAnterior
+        private const val PREFIJO_FOTO = "foto-"
+        private const val PREFIJO_PIDE_FOTOS = "fpide-"
+        // Lo que pueden sumar las fotos en un mensaje, ya en base64: cientos de una vez no entrarían en la memoria
+        private const val FOTOS_POR_MENSAJE = 6L * 1024 * 1024
         private const val DIAS_VENTAS_PEDIDO = 56          // qué comprar: se miran las ventas de las últimas 8 semanas
         private const val DIAS_MINIMOS_PEDIDO = 14         // con menos días, una venta suelta parecería un montón
         private fun ahora() = System.currentTimeMillis()
@@ -184,6 +198,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             val version = b.valorEntero("PRAGMA user_version") ?: 0
             if (version > VERSION_ESQUEMA) throw ErrorBD("La base es de una versión más nueva del programa. Actualizá Gestor de Stock.")
             val sinCierres = !existeTabla("cierres_caja")
+            val sinFotos = !existeTabla("fotos")
             if (existeTabla("productos") && version < 4) {          // base de la 2.1.0 o anterior
                 if (ruta != ":memory:") {
                     // Por las dudas: copia de la base tal como estaba, antes de rehacerla
@@ -207,7 +222,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             if ((b.valorEntero("SELECT COUNT(*) FROM columnas") ?: 0) == 0L) b.transaccion { crearColumnasBase() }
             asegurarColumnaGanancia()
             asegurarColumnasOperaciones()
-            if (sinCierres) pedirCierresDeCaja()
+            if (sinCierres) pedirLoAnterior("cierres_caja")
+            if (sinFotos) pedirLoAnterior("fotos")
             abierta = true
         } catch (e: Exception) {
             errorApertura = e.message ?: e.toString()
@@ -355,11 +371,11 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         }
     }
 
-    // 2.17.0: si la PC se actualizó antes, sus cierres de caja ya pudieron pasar por acá sin que se guardaran. Esta fila
-    // (que no es un cierre: va marcada como borrada) se los pide, y contesta con todos en la misma sincronización
-    private fun pedirCierresDeCaja() {
+    // Una tabla nueva (cierres_caja, 2.17.0; fotos, 2.20.0): si la PC se actualizó antes, lo suyo ya pudo pasar por acá sin
+    // que se guardara. Esta fila, que no es ni un cierre ni una foto, se lo pide (ver aplicarCierre y aplicarFoto)
+    private fun pedirLoAnterior(tabla: String) {
         if ((db.valorEntero("SELECT COUNT(*) FROM pares") ?: 0) == 0L) return
-        db.transaccion { marcar("cierres_caja", db.insertar("INSERT INTO cierres_caja (uuid, borrado) VALUES (?, 1)", PREFIJO_PIDE + dispositivo)) }
+        db.transaccion { marcar(tabla, db.insertar("INSERT INTO $tabla (uuid, borrado) VALUES (?, 1)", PREFIJO_PIDE + dispositivo)) }
     }
 
     private fun config(clave: String, porDefecto: String = ""): String =
@@ -1465,6 +1481,40 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         }
     }
 
+    // ====================================================================== fotos
+
+    /** La foto del producto (JPG); null si no tiene o todavía no llegó de la PC. */
+    fun foto(id: Long): ByteArray? = try {
+        db.valorBytes("SELECT f.datos FROM fotos f JOIN productos p ON f.uuid = 'foto-' || p.uuid WHERE p.id = ? AND f.borrado = 0", id)
+    } catch (_: Exception) { null }
+
+    /** Los productos que tienen foto, con un número que cambia cuando cambia la foto. */
+    fun conFoto(): Map<Long, Long> {
+        val fotos = HashMap<Long, Long>()
+        try {
+            // Mientras falta la nueva se ve la anterior: tiene que ser otro número que cuando llegue
+            db.consultar("SELECT p.id, f.modificado - f.falta FROM fotos f JOIN productos p ON f.uuid = 'foto-' || p.uuid " +
+                "WHERE f.borrado = 0 AND p.borrado = 0 AND f.datos IS NOT NULL") { fotos[it.entero(0)] = it.entero(1) }
+        } catch (_: Exception) {}
+        return fotos
+    }
+
+    /** [jpg] null = quitarla. */
+    fun fijarFoto(id: Long, jpg: ByteArray?): Resultado {
+        if (jpg != null && !fotoValida(jpg)) return Resultado(false, "Esa foto no sirve: tiene que ser un JPG de menos de 400 KB.", id)
+        return intentar(id) {
+            db.transaccion {
+                val producto = db.valorTexto("SELECT uuid FROM productos WHERE id = ? AND borrado = 0", id) ?: throw Rechazo("El producto ya no existe.")
+                val uuid = PREFIJO_FOTO + producto
+                var fila = db.valorEntero("SELECT id FROM fotos WHERE uuid = ?", uuid)
+                if (fila != null) db.ejecutar("UPDATE fotos SET datos = ?, borrado = ?, falta = 0 WHERE id = ?", jpg, if (jpg == null) 1 else 0, fila)
+                else if (jpg != null) fila = db.insertar("INSERT INTO fotos (uuid, datos) VALUES (?, ?)", uuid, jpg)
+                if (fila != null) marcar("fotos", fila)
+                Resultado(true, id = id)
+            }
+        }
+    }
+
     // ====================================================================== copias de seguridad
 
     fun backup(destino: String): Resultado = intentar(0) {
@@ -1573,6 +1623,32 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         return j
     }
 
+    /** Cuánto queda libre para las fotos en un mensaje. */
+    private class Libre(var bytes: Long = FOTOS_POR_MENSAJE)
+
+    private fun jsonFoto(id: Long, libre: Libre): JSONObject {
+        var o = JSONObject()
+        db.consultar("SELECT uuid, modificado, autor, borrado, falta, datos FROM fotos WHERE id = ?", id) { q ->
+            o = JSONObject().put("t", "foto").put("u", q.texto(0)).put("mod", q.entero(1)).put("aut", q.texto(2)).put("del", q.entero(3).toInt())
+            if (q.entero(3) == 0L && q.entero(4) == 0L) {
+                val datos = Base64.getEncoder().encodeToString(q.bytes(5) ?: ByteArray(0))
+                if (datos.length <= libre.bytes) {
+                    libre.bytes -= datos.length
+                    o.put("d", datos)
+                }
+            }
+        }
+        return o
+    }
+
+    /** Las fotos que faltan; null si no falta ninguna. */
+    private fun jsonPideFotos(): JSONObject? {
+        val lista = JSONArray()
+        db.consultar("SELECT f.uuid FROM fotos f JOIN productos p ON f.uuid = 'foto-' || p.uuid " +
+            "WHERE f.falta = 1 AND f.borrado = 0 AND p.borrado = 0 ORDER BY f.id") { lista.put(it.texto(0)) }
+        return if (lista.length() == 0) null else JSONObject().put("t", "fpide").put("u", PREFIJO_PIDE_FOTOS + dispositivo).put("l", lista)
+    }
+
     private fun jsonCierre(id: Long): JSONObject {
         var o = JSONObject()
         db.consultar("SELECT uuid, modificado, autor, borrado, desde, fecha, inicial, efectivo, salidas, contado, queda, nota " +
@@ -1598,6 +1674,9 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             for (id in ids("ajustes_stock")) filas.put(jsonAjuste(id))
             for (id in ids("operaciones")) filas.put(jsonOperacion(id))
             for (id in ids("cierres_caja")) filas.put(jsonCierre(id))
+            val libre = Libre()
+            for (id in ids("fotos")) filas.put(jsonFoto(id, libre))
+            jsonPideFotos()?.let { filas.put(it) }
         } catch (_: Exception) {
         }
         return filas
@@ -1606,12 +1685,14 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
     override fun filasPorUuid(uuids: List<String>): JSONArray {
         val filas = JSONArray()
         try {
+            val libre = Libre()
             for (u in uuids) {
-                val fila = db.valorEntero("SELECT id FROM columnas WHERE uuid = ?", u)?.let { jsonColumna(it) }
+                val fila = if (u.startsWith(PREFIJO_PIDE_FOTOS)) jsonPideFotos() else db.valorEntero("SELECT id FROM columnas WHERE uuid = ?", u)?.let { jsonColumna(it) }
                     ?: db.valorEntero("SELECT id FROM productos WHERE uuid = ?", u)?.let { jsonProducto(it) }
                     ?: db.valorEntero("SELECT id FROM ajustes_stock WHERE uuid = ?", u)?.let { jsonAjuste(it) }
                     ?: db.valorEntero("SELECT id FROM operaciones WHERE uuid = ?", u)?.let { jsonOperacion(it) }
                     ?: db.valorEntero("SELECT id FROM cierres_caja WHERE uuid = ?", u)?.let { jsonCierre(it) }
+                    ?: db.valorEntero("SELECT id FROM fotos WHERE uuid = ?", u)?.let { jsonFoto(it, libre) }
                 if (fila != null) filas.put(fila)
             }
         } catch (_: Exception) {
@@ -1626,7 +1707,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             db.transaccion {
                 val tocados = LinkedHashSet<String>()       // productos cuya cantidad hay que volver a calcular
                 // Primero las columnas (los productos las nombran por uuid), después productos, ajustes y ventas/compras
-                for (tipoFila in listOf("col", "prod", "aj", "op", "caja")) {
+                var avanzaronFotos = false     // llegó alguna, o la noticia de una que hay que pedir
+                for (tipoFila in listOf("col", "prod", "aj", "op", "caja", "foto", "fpide")) {
                     for (i in 0 until filas.length()) {
                         val o = filas.opt(i) as? JSONObject ?: JSONObject()
                         if (o.txt("t") != tipoFila) continue
@@ -1651,6 +1733,16 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                                 r.aceptadas += uuid
                             }
                             "caja" -> aplicarCierre(o, uuid, mod, aut, del, r)
+                            "foto" -> if (aplicarFoto(o, uuid, mod, aut, del, r)) avanzaronFotos = true
+                            "fpide" -> {
+                                // A la PC le faltan estas: van las que están acá (las que no entren, en la próxima vuelta)
+                                val faltan = o.arreglo("l")
+                                for (j in 0 until faltan.length()) {
+                                    val f = faltan.optString(j)
+                                    if (db.valorEntero("SELECT id FROM fotos WHERE uuid = ? AND borrado = 0 AND falta = 0", f) != null) r.ganadorasLocales += f
+                                }
+                                r.aceptadas += uuid
+                            }
                             else -> aplicarOperacion(o, uuid, mod, aut, r, tocados)
                         }
                     }
@@ -1658,6 +1750,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                 for (u in tocados) recalcularCantidad(u)
                 // Después de tener todo: puede haber llegado otra división de una venta que acá también se dividió
                 resolverDivisiones((0 until filas.length()).mapNotNull { (filas.opt(it) as? JSONObject)?.txt("u") }.filter { it.startsWith("div-") }, r)
+                // ¿Falta alguna foto? Se pide ya, en esta misma sincronización, mientras sigan llegando
+                if (avanzaronFotos && jsonPideFotos() != null) r.ganadorasLocales += PREFIJO_PIDE_FOTOS + dispositivo
             }
         } catch (e: Exception) {
             return ResultadoAplicar(ok = false, error = e.message ?: e.toString())
@@ -1786,6 +1880,42 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         // El otro se acaba de actualizar: van todos los de acá
         if (pide) db.consultar("SELECT uuid FROM cierres_caja WHERE uuid NOT LIKE 'pide-%' ORDER BY id") { r.ganadorasLocales += it.texto(0) }
         else r.aplicadas++
+    }
+
+    /** true si llegó una foto, o la noticia de una que hay que pedir. */
+    private fun aplicarFoto(o: JSONObject, uuid: String, mod: Long, aut: String, del: Int, r: ResultadoAplicar): Boolean {
+        if (uuid.startsWith(PREFIJO_PIDE)) {                  // la PC se acaba de actualizar: van todas las de acá
+            db.consultar("SELECT uuid FROM fotos WHERE uuid LIKE 'foto-%' ORDER BY id") { r.ganadorasLocales += it.texto(0) }
+            r.aceptadas += uuid
+            return false
+        }
+        val foto: ByteArray? = if (del != 0) null else runCatching { Base64.getDecoder().decode(o.txt("d")) }.getOrNull()?.takeIf { it.isNotEmpty() }
+        if (!uuid.startsWith(PREFIJO_FOTO) || (foto != null && !fotoValida(foto))) { r.ignoradas++; return false }
+        val falta = if (del == 0 && foto == null) 1 else 0
+        class Local(val id: Long, val mod: Long, val aut: String, val falta: Boolean)
+        var local: Local? = null
+        db.consultar("SELECT id, modificado, autor, falta FROM fotos WHERE uuid = ?", uuid) { if (local == null) local = Local(it.entero(0), it.entero(1), it.texto(2), it.entero(3) != 0L) }
+        val l = local
+        if (l != null) {
+            if (mod == l.mod && aut == l.aut) {
+                r.aceptadas += uuid
+                if (!l.falta || falta != 0) return false
+                db.ejecutar("UPDATE fotos SET datos = ?, falta = 0 WHERE id = ?", foto, l.id)        // la que faltaba
+                r.aplicadas++
+                return true
+            }
+            if (!ganaRemota(mod, aut, l.mod, l.aut)) { r.ganadorasLocales += uuid; return false }
+            // Si la nueva todavía no llegó, mientras tanto queda la que había
+            if (falta != 0) db.ejecutar("UPDATE fotos SET borrado = 0, falta = 1, modificado = ?, autor = ?, cambio = ? WHERE id = ?", mod, aut, siguienteCambio(), l.id)
+            else db.ejecutar("UPDATE fotos SET datos = ?, borrado = ?, falta = 0, modificado = ?, autor = ?, cambio = ? WHERE id = ?",
+                foto, del, mod, aut, siguienteCambio(), l.id)
+        } else {
+            db.ejecutar("INSERT INTO fotos (uuid, datos, borrado, falta, modificado, autor, cambio) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                uuid, foto, del, falta, mod, aut, siguienteCambio())
+        }
+        r.aceptadas += uuid
+        if (falta == 0) r.aplicadas++                          // la que falta se cuenta cuando llega
+        return true
     }
 
     private fun aplicarOperacion(o: JSONObject, uuid: String, mod: Long, aut: String, r: ResultadoAplicar, tocados: MutableSet<String>) {

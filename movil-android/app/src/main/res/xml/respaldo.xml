@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La copia de Google admite 25 MB por app: con fotos, las 7 copias diarias de la base la pasarían y no se haría.
+     Va la base sola; las copias quedan en el celular. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="backups/" />
+    </cloud-backup>
+</data-extraction-rules>

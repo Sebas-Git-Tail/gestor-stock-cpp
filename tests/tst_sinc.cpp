@@ -4,6 +4,7 @@
 #include "util.h"
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <QSignalSpy>
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -54,6 +55,15 @@ QStringList resumen(Stock& s)
     l << QStringLiteral("operaciones|%1").arg(s.operaciones(1000).size());
     l.sort();
     return l;
+}
+
+// Con pinta de JPG (lo que mira el núcleo) y del tamaño pedido; distinta para cada semilla
+QByteArray fotoDe(int semilla, int bytes = 2000)
+{
+    QByteArray f("\xFF\xD8\xFF", 3);
+    QRandomGenerator azar(semilla);
+    while (f.size() < bytes) f.append(char(azar.bounded(256)));
+    return f;
 }
 
 struct ResultadoSinc {
@@ -896,6 +906,106 @@ private slots:
         }
         Stock otraVez(ruta);                                        // una sola vez, no cada vez que se abre
         QCOMPARE(otraVez.cambiosDesde(enviado).size(), 0);
+    }
+    void lasFotosViajan()
+    {
+        Escenario e;
+        e.pc.crear(producto("Avena", 10));
+        e.pc.crear(producto("Sal", 10));
+        QVERIFY(e.pc.fijarFoto(idDe(e.pc, "Avena"), fotoDe(1)).ok);
+        QVERIFY(e.emparejar());
+        const auto pc = [&e](const char* n) { return e.pc.foto(idDe(e.pc, n)); };
+        const auto cel = [&e](const char* n) { return e.cel.foto(idDe(e.cel, n)); };
+        QCOMPARE(cel("Avena"), fotoDe(1));
+        // Se saca en el celular y llega a la PC
+        QVERIFY(e.cel.fijarFoto(idDe(e.cel, "Sal"), fotoDe(2)).ok);
+        ResultadoSinc r = e.sincronizar();
+        QCOMPARE(r.enviadas, 1);
+        QCOMPARE(r.recibidas, 0);
+        QCOMPARE(pc("Sal"), fotoDe(2));
+        // Las dos cambian la misma: gana la última
+        QVERIFY(e.cel.fijarFoto(idDe(e.cel, "Avena"), fotoDe(3)).ok);
+        QTest::qWait(3);
+        QVERIFY(e.pc.fijarFoto(idDe(e.pc, "Avena"), fotoDe(4)).ok);
+        QVERIFY(e.sincronizar().ok);
+        QCOMPARE(pc("Avena"), fotoDe(4));
+        QCOMPARE(cel("Avena"), fotoDe(4));
+        // Se quita en uno y se va del otro
+        QVERIFY(e.pc.fijarFoto(idDe(e.pc, "Sal"), {}).ok);
+        QVERIFY(e.sincronizar().ok);
+        QVERIFY(cel("Sal").isEmpty() && !e.cel.conFoto().contains(idDe(e.cel, "Sal")));
+        r = e.sincronizar();
+        QVERIFY(r.ok);
+        QCOMPARE(r.recibidas + r.enviadas, 0);
+    }
+
+    // Más de las que entran en una sincronización (4 vueltas de 6 MB): el resto llega en la siguiente, sin perder ninguna
+    void muchasFotosVanEnTandas()
+    {
+        for (const bool delCelular : {true, false}) {
+            Escenario e;
+            Stock& origen = delCelular ? e.cel : e.pc;
+            Stock& destino = delCelular ? e.pc : e.cel;
+            const int cuantas = 200;
+            for (int i = 0; i < cuantas; ++i)
+                QVERIFY(origen.fijarFoto(origen.crear(producto(QStringLiteral("P%1").arg(i), 1)).id, fotoDe(i, 100000)).ok);
+            QVERIFY(e.emparejar());
+            const int primera = int(destino.conFoto().size());
+            QVERIFY2(primera > 100 && primera < cuantas, qPrintable(QString::number(primera)));
+            QCOMPARE(destino.listar().size(), cuantas);
+            QVERIFY(e.sincronizar().ok);
+            QCOMPARE(int(destino.conFoto().size()), cuantas);
+            for (int i = 0; i < cuantas; i += 7) QCOMPARE(destino.foto(idDe(destino, QStringLiteral("P%1").arg(i))), fotoDe(i, 100000));
+            const ResultadoSinc r = e.sincronizar();
+            QCOMPARE(r.recibidas + r.enviadas, 0);
+        }
+    }
+
+    void laFotoQueFaltaSePideYMientrasQuedaLaAnterior()
+    {
+        Stock a(":memory:"), b(":memory:");
+        const qint64 id = a.crear(producto("Avena", 1)).id;
+        QVERIFY(a.fijarFoto(id, fotoDe(1)).ok);
+        QVERIFY(b.aplicarCambios(a.cambiosDesde(0)).ok);
+        const qint64 idB = idDe(b, "Avena");
+        const qint64 version = b.conFoto().value(idB);
+        QTest::qWait(3);
+        QVERIFY(a.fijarFoto(id, fotoDe(2)).ok);
+        // Llega la noticia sin la foto
+        QJsonArray filas;
+        for (const QJsonValue& v : a.cambiosDesde(0)) {
+            QJsonObject o = v.toObject();
+            o.remove("d");
+            if (o.value("t") == "foto") filas << o;
+        }
+        QCOMPARE(filas.size(), 1);
+        ResultadoAplicar r = b.aplicarCambios(filas);
+        QCOMPARE(r.aplicadas, 0);
+        QCOMPARE(r.ganadorasLocales.size(), 1);                     // el pedido
+        QCOMPARE(b.foto(idB), fotoDe(1));
+        const qint64 mientras = b.conFoto().value(idB);
+        const QJsonArray pedido = b.filasPorUuid(r.ganadorasLocales);
+        QCOMPARE(pedido.size(), 1);
+        QCOMPARE(b.cambiosDesde(b.secuencia()).size(), 1);          // y lo sigue pidiendo en cada sincronización
+        r = b.aplicarCambios(filas);                                // la misma noticia de nuevo: no insiste en el momento
+        QVERIFY(r.ganadorasLocales.isEmpty());
+        // Uno que tampoco la tiene no contesta nada; el que la tiene, la manda
+        Stock c(":memory:");
+        QVERIFY(c.aplicarCambios(pedido).ganadorasLocales.isEmpty());
+        r = a.aplicarCambios(pedido);
+        QCOMPARE(r.ganadorasLocales.size(), 1);
+        r = b.aplicarCambios(a.filasPorUuid(r.ganadorasLocales));
+        QCOMPARE(r.aplicadas, 1);
+        QVERIFY(r.ganadorasLocales.isEmpty());
+        QCOMPARE(b.foto(idB), fotoDe(2));
+        QVERIFY(mientras != version && b.conFoto().value(idB) != mientras);
+        QCOMPARE(b.cambiosDesde(b.secuencia()).size(), 0);
+        // Algo que no es una foto no se guarda
+        QJsonObject mala = filas.first().toObject();
+        mala["mod"] = mala.value("mod").toInteger() + 5000;
+        mala["d"] = QString::fromLatin1(QByteArray("cualquier cosa").toBase64());
+        QCOMPARE(b.aplicarCambios({mala}).ignoradas, 1);
+        QCOMPARE(b.foto(idB), fotoDe(2));
     }
 };
 

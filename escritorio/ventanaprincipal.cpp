@@ -10,6 +10,7 @@
 #include "dialogopendientes.h"
 #include "dialogoprecios.h"
 #include "dialogorescate.h"
+#include "fotos.h"
 #include "dialogosincronizacion.h"
 #include "importarexcel.h"
 #include "portapapeles.h"
@@ -23,6 +24,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QDateTime>
@@ -40,6 +42,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolButton>
+#include <QToolTip>
 #include <QSettings>
 #include <QStandardItemModel>
 #include <QTextStream>
@@ -193,6 +196,7 @@ void VentanaPrincipal::conectar()
     connect(ui->actionRescate, &QAction::triggered, this, [this] { DialogoRescate(*stock_, this).exec(); });
     connect(ui->labelAvisos, &QLabel::linkActivated, this, [this] { abrirReportes(true); });
     ui->tablaProductos->installEventFilter(this);   // Ctrl+C y Ctrl+V cuando la tabla tiene el foco
+    ui->tablaProductos->viewport()->installEventFilter(this);          // la foto, al dejar el mouse sobre el nombre
 
     // Sincronización con el celular: si se dejó activada, arranca sola
     servidor_ = new ServidorSinc(*stock_, this);
@@ -219,6 +223,19 @@ bool VentanaPrincipal::eventFilter(QObject* objeto, QEvent* evento)
         auto* tecla = static_cast<QKeyEvent*>(evento);
         if (tecla->matches(QKeySequence::Copy)) { copiar(); return true; }
         if (tecla->matches(QKeySequence::Paste)) { pegar(); return true; }
+    }
+    // Con el mouse quieto sobre el nombre se ve la foto (si tiene), y debajo lo que ya decía el cartelito
+    if (objeto == ui->tablaProductos->viewport() && evento->type() == QEvent::ToolTip) {
+        const auto* ayuda = static_cast<QHelpEvent*>(evento);
+        const QModelIndex celda = ui->tablaProductos->indexAt(ayuda->pos());
+        if (celda.isValid() && celda.column() == columnaDe(CLAVE_NOMBRE)) {
+            const QByteArray foto = stock_->foto(celda.data(ROL_ID).toLongLong());
+            const QString html = foto.isEmpty() ? QString() : fotoEnHtml(foto, 260, celda.data(Qt::ToolTipRole).toString());
+            if (!html.isEmpty()) {
+                QToolTip::showText(ayuda->globalPos(), html, ui->tablaProductos->viewport(), ui->tablaProductos->visualRect(celda));
+                return true;
+            }
+        }
     }
     return QMainWindow::eventFilter(objeto, evento);
 }
@@ -481,6 +498,7 @@ void VentanaPrincipal::agregar(const QString& codigo)
         QMessageBox::warning(this, tr("No se pudo guardar"), r.error);
         return;
     }
+    guardarFoto(r.id, dlg);
     refrescar();
     seleccionar({r.id}, r.id);                    // que quede marcado el producto nuevo
     irAFila(filaDe(r.id), QAbstractItemView::EnsureVisible);
@@ -496,6 +514,7 @@ void VentanaPrincipal::editar()
     const auto producto = stock_->obtener(id);
     if (!producto) return;
     DialogoProducto dlg(stock_->categorias(), stock_->proveedores(), &*producto, this, stock_->columnas());
+    dlg.ponerFoto(stock_->foto(id));
     if (dlg.exec() != QDialog::Accepted) return;
     const Producto nuevo = dlg.resultado();
     Resultado r = stock_->actualizar(nuevo);
@@ -506,7 +525,16 @@ void VentanaPrincipal::editar()
         refrescar();
         return;
     }
+    guardarFoto(id, dlg);
     refrescar();
+}
+
+// El producto ya quedó guardado: si falla la foto, se avisa y nada más
+void VentanaPrincipal::guardarFoto(qint64 id, const DialogoProducto& dlg)
+{
+    if (!dlg.fotoCambiada()) return;
+    const Resultado r = stock_->fijarFoto(id, dlg.foto());
+    if (!r.ok) QMessageBox::warning(this, tr("La foto no se guardó"), r.error);
 }
 
 void VentanaPrincipal::eliminar()

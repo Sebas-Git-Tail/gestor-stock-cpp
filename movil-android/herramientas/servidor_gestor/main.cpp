@@ -5,6 +5,7 @@
 //   reporte desde hasta | quecomprar semanas AAAA-MM-DD | caja desde hasta (con hora) | cerrarcaja {json} | borrarcierre id
 //   porvencer dias AAAA-MM-DD | ganancia porcentaje
 //   precios porcentaje redondeo | cambiarprecios porcentaje redondeo (todos) | deshacerprecios
+//   foto id base64 (sin nada = quitarla) | fotos (nombre|md5 de cada una)
 //   columna nombre tipo | renombrar id nombre | quitarColumna id | moverColumna id pos
 // Respuestas: PUERTO n | CODIGO n | OK [id] | NO texto | RESUMEN json | LISTA json | CAMBIOS json | PARES n | REPORTE ventas cantidad unidades
 //             EMPAREJADO nombre | SINCRONIZADO r e | FALLO texto
@@ -13,6 +14,7 @@
 #include "util.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -192,6 +194,15 @@ int main(int argc, char* argv[])
             decir(r.ok ? QStringLiteral("OK %1 %2").arg(r.vueltos).arg(r.distintos) : "NO " + r.error);
         }
         else if (c == u"ganancia") responder(stock.fijarGananciaHabitual(p.value(0).toDouble()));
+        else if (c == u"foto") responder(stock.fijarFoto(p.value(0).toLongLong(), QByteArray::fromBase64(p.value(1).toLatin1())));
+        else if (c == u"fotos") {
+            QStringList l;
+            const auto con = stock.conFoto();
+            for (const Producto& x : stock.listar())
+                if (con.contains(x.id)) l << x.nombre + u'|' + QString::fromLatin1(QCryptographicHash::hash(stock.foto(x.id), QCryptographicHash::Md5).toHex());
+            l.sort();
+            decir("FOTOS " + json(QJsonArray::fromStringList(l)));
+        }
         else if (c == u"porvencer") {                              // el resumen y nombre|presentación|vence|quedan|sobran|en juego|costo|oferta
             const QList<ProductoPorVencer> lista = stock.porVencer(p.value(0).toInt(), QDate::fromString(p.value(1), Qt::ISODate));
             QJsonArray a{textoRescate(lista)};

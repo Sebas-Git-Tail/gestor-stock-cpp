@@ -25,6 +25,7 @@ class BdJdbc(ruta: String) : Bd {
                 is Boolean -> st.setLong(n, if (p) 1 else 0)
                 is Double -> st.setDouble(n, p)
                 is Float -> st.setDouble(n, p.toDouble())
+                is ByteArray -> st.setBytes(n, p)
                 else -> st.setString(n, p.toString())
             }
         }
@@ -52,6 +53,7 @@ class BdJdbc(ruta: String) : Bd {
                         override fun entero(i: Int) = rs.getLong(i + 1)
                         override fun real(i: Int) = rs.getDouble(i + 1)
                         override fun esNulo(i: Int) = rs.getObject(i + 1) == null
+                        override fun bytes(i: Int): ByteArray? = rs.getBytes(i + 1)
                     }
                     while (rs.next()) fila(f)
                 }

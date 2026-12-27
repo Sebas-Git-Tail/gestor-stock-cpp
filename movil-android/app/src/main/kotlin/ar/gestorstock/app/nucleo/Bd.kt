@@ -19,6 +19,7 @@ interface Fila {
     fun entero(i: Int): Long             // NULL = 0
     fun real(i: Int): Double             // NULL = 0
     fun esNulo(i: Int): Boolean
+    fun bytes(i: Int): ByteArray?        // NULL = null
 }
 
 interface Bd {
@@ -43,6 +44,13 @@ interface Bd {
         return v
     }
 
+    fun valorBytes(sql: String, vararg params: Any?): ByteArray? {
+        var v: ByteArray? = null
+        var hay = false
+        consultar(sql, *params) { if (!hay) { hay = true; v = it.bytes(0) } }
+        return v
+    }
+
     fun valorReal(sql: String, vararg params: Any?): Double? {
         var v: Double? = null
         var hay = false
@@ -51,7 +59,7 @@ interface Bd {
     }
 }
 
-/** SQLite de Android. Los parámetros se enlazan con su tipo (String, Long/Int, Double, Boolean como 0/1, null). */
+/** SQLite de Android. Los parámetros se enlazan con su tipo (String, Long/Int, Double, Boolean como 0/1, ByteArray, null). */
 class BdAndroid(ruta: String) : Bd {
     private val db: SQLiteDatabase = try {
         // NO_LOCALIZED_COLLATORS: que Android no le agregue su tabla android_metadata a la base de siempre
@@ -75,6 +83,7 @@ class BdAndroid(ruta: String) : Bd {
                 is Boolean -> query.bindLong(n, if (p) 1 else 0)
                 is Double -> query.bindDouble(n, p)
                 is Float -> query.bindDouble(n, p.toDouble())
+                is ByteArray -> query.bindBlob(n, p)
                 else -> query.bindString(n, p.toString())
             }
         }
@@ -107,6 +116,7 @@ class BdAndroid(ruta: String) : Bd {
                         is Int -> st.bindLong(n, p.toLong())
                         is Boolean -> st.bindLong(n, if (p) 1 else 0)
                         is Double -> st.bindDouble(n, p)
+                        is ByteArray -> st.bindBlob(n, p)
                         else -> st.bindString(n, p.toString())
                     }
                 }
@@ -129,6 +139,7 @@ class BdAndroid(ruta: String) : Bd {
                 override fun entero(i: Int) = if (c.isNull(i)) 0L else c.getLong(i)
                 override fun real(i: Int) = if (c.isNull(i)) 0.0 else c.getDouble(i)
                 override fun esNulo(i: Int) = c.isNull(i)
+                override fun bytes(i: Int): ByteArray? = if (c.isNull(i)) null else c.getBlob(i)
             }
             try {
                 while (c.moveToNext()) fila(f)

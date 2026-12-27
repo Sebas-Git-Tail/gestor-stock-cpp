@@ -1,9 +1,11 @@
 // Las mismas pruebas que tests/tst_db.cpp de la PC (menos la importación desde Excel, que el celular no tiene).
 package ar.gestorstock.app.nucleo
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -62,6 +64,39 @@ fun crearBaseVieja(ruta: String, conMedida: Boolean) {
 }
 
 class StockTest {
+    // 2.20.0: lo mismo que laFotoDeCadaProducto de tst_db.cpp
+    @Test fun laFotoDeCadaProducto() {
+        val s = stockEnMemoria()
+        val avena = s.crear(Producto(nombre = "Avena", cantidad = 1)).id
+        val sal = s.crear(Producto(nombre = "Sal")).id
+        fun jpg(resto: String) = byteArrayOf(-1, -40, -1) + resto.toByteArray()
+        assertNull(s.foto(avena))
+        val antes = s.secuencia()
+        assertTrue(s.fijarFoto(avena, null).ok)                      // quitar la que no hay no es un cambio
+        assertEquals(antes, s.secuencia())
+        assertTrue(s.fijarFoto(avena, jpg("\u0000uno'")).ok)
+        assertArrayEquals(jpg("\u0000uno'"), s.foto(avena))
+        assertNull(s.foto(sal))
+        val version = s.conFoto().getValue(avena)
+        assertTrue(s.fijarFoto(avena, jpg("otra")).ok)
+        assertArrayEquals(jpg("otra"), s.foto(avena))
+        assertNotEquals(version, s.conFoto().getValue(avena))
+        assertFalse(s.fijarFoto(avena, "hola".toByteArray()).ok)
+        assertFalse(s.fijarFoto(avena, ByteArray(0)).ok)
+        assertFalse(s.fijarFoto(avena, jpg("x".repeat(Stock.MAX_FOTO))).ok)
+        assertFalse(s.fijarFoto(9999, jpg("uno")).ok)
+        assertArrayEquals(jpg("otra"), s.foto(avena))
+        val p = s.obtener(avena)!!
+        assertTrue(s.eliminar(avena).ok)
+        assertTrue(s.conFoto().isEmpty() && !s.fijarFoto(avena, jpg("uno")).ok)
+        assertTrue(s.restaurar(p).ok)
+        assertArrayEquals(jpg("otra"), s.foto(avena))
+        assertTrue(s.fijarFoto(avena, null).ok)
+        assertTrue(s.foto(avena) == null && s.conFoto().isEmpty())
+        assertTrue(s.fijarFoto(avena, jpg("uno")).ok)
+        assertArrayEquals(jpg("uno"), s.foto(avena))
+    }
+
     @get:Rule val dir = TemporaryFolder()
 
     private fun Stock.ganancia() = columnas().firstOrNull { it.uuid == UUID_COLUMNA_GANANCIA }

@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,7 +111,7 @@ fun PantallaPrincipal(c: Controlador, puntoMenu: Boolean, alAbrirMenu: () -> Uni
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(c.productos, key = { it.id }) { p -> RenglonProducto(p) { alEditar(p.id, "") } }
+                    items(c.productos, key = { it.id }) { p -> RenglonProducto(c, p) { alEditar(p.id, "") } }
                 }
             }
         }
@@ -170,7 +171,7 @@ private fun CampoBusqueda(valor: String, alCambiar: (String) -> Unit, modifier: 
 }
 
 @Composable
-private fun RenglonProducto(p: FilaProducto, alTocar: () -> Unit) {
+private fun RenglonProducto(c: Controlador, p: FilaProducto, alTocar: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(fondoEstado(p.estado)).clickable(onClick = alTocar)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -181,7 +182,10 @@ private fun RenglonProducto(p: FilaProducto, alTocar: () -> Unit) {
                 if (p.detalle.isNotEmpty())
                     Text(p.detalle, fontSize = 12.sp, color = colores.tintaApagada)
             }
-            Text(p.cantidad.toString(), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colores.tinta)
+            // De este lado, para que los nombres queden parejos aunque algunos no tengan foto
+            if (p.foto != 0L) MiniaturaProducto(c, p)
+            Text(p.cantidad.toString(), Modifier.widthIn(min = 42.dp), fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                color = colores.tinta, textAlign = TextAlign.End)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colores.borde))
     }

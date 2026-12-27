@@ -1,8 +1,10 @@
 #include "dialogoproducto.h"
+#include "fotos.h"
 #include "ui_dialogo_producto.h"
 #include "util.h"
 
 #include <QCalendarWidget>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -11,11 +13,14 @@
 #include <QScreen>
 #include <QScrollBar>
 #include <QShowEvent>
+#include <QStandardPaths>
 #include <QTableWidgetItem>
+#include <QTimer>
 
 namespace {
 // Lo que se deja libre del alto de la pantalla: el título de la ventana y el panel (en Wayland, Qt no lo descuenta)
 constexpr int ALTO_RESERVADO = 90;
+constexpr QSize MINIATURA(96, 72);
 
 QString numeroComoTexto(double v) { return QString::number(v, 'g', QLocale::FloatingPointShortest); }
 }
@@ -33,6 +38,10 @@ DialogoProducto::DialogoProducto(const QStringList& categorias, const QStringLis
 
     connect(ui->btnAgregarPrecio, &QPushButton::clicked, this, &DialogoProducto::filaNueva);
     connect(ui->btnQuitarPrecio, &QPushButton::clicked, this, &DialogoProducto::quitarFila);
+    connect(ui->btnElegirFoto, &QPushButton::clicked, this, &DialogoProducto::elegirFoto);
+    connect(ui->btnQuitarFoto, &QPushButton::clicked, this, [this] { cambiarFoto({}); });
+    connect(ui->btnVerFoto, &QPushButton::clicked, this, [this] { mostrarFotoGrande(foto_, ui->inputNombre->text(), this); });
+    mostrarFoto();
 
     // La rueda desplaza el formulario: ni les cambia el valor a estos campos (ver eventFilter) ni se lleva el foco
     for (QWidget* campo : std::initializer_list<QWidget*>{ui->comboCategoria, ui->comboProveedor, ui->spinCantidad,
@@ -72,6 +81,58 @@ void DialogoProducto::fijarCodigo(const QString& codigo)
 {
     ui->inputCodigo->setText(codigo);
     ui->inputNombre->setFocus();                  // lo que falta escribir es el nombre
+}
+
+// ---------------------------------------------------------------------- la foto
+
+void DialogoProducto::ponerFoto(const QByteArray& jpg)
+{
+    foto_ = jpg;
+    mostrarFoto();
+}
+
+void DialogoProducto::cambiarFoto(const QByteArray& jpg)
+{
+    fotoCambiada_ = true;
+    ponerFoto(jpg);
+    if (!isVisible()) return;
+    // La foto ocupa más que el botón solo: la ventana crece si la pantalla da, y si no se desplaza hasta ella
+    const QSize antes = size();
+    ajustarTamano();
+    resize(size().expandedTo(antes));
+    QTimer::singleShot(0, this, [this] { ui->areaFormulario->ensureWidgetVisible(ui->btnElegirFoto, 0, MINIATURA.height() / 2); });
+}
+
+void DialogoProducto::mostrarFoto()
+{
+    const QPixmap chica = pixmapDeFoto(foto_, MINIATURA);
+    ui->btnVerFoto->setIcon(chica);
+    ui->btnVerFoto->setIconSize(chica.size());
+    // La foto sola, sin el alto ni los bordes de los demás botones
+    ui->btnVerFoto->setStyleSheet(QStringLiteral("QPushButton { border: none; background: transparent; padding: 0; min-height: %1px; max-height: %1px; }")
+                                      .arg(chica.height()));
+    if (!chica.isNull()) ui->btnVerFoto->setFixedSize(chica.size());
+    ui->btnVerFoto->setVisible(!chica.isNull());
+    ui->btnQuitarFoto->setVisible(!foto_.isEmpty());
+    ui->btnElegirFoto->setText(foto_.isEmpty() ? tr("Elegir foto…") : tr("Cambiar…"));
+}
+
+void DialogoProducto::elegirFoto()
+{
+    static QString carpeta;                       // la última, mientras el programa esté abierto
+    if (carpeta.isEmpty()) carpeta = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    const QString ruta = QFileDialog::getOpenFileName(this, tr("Elegir foto"), carpeta, filtroDeFotos());
+    if (ruta.isEmpty()) return;
+    carpeta = QFileInfo(ruta).absolutePath();
+    usarFoto(ruta);
+}
+
+void DialogoProducto::usarFoto(const QString& ruta)
+{
+    QString error;
+    const QByteArray jpg = achicarFoto(ruta, &error);
+    if (jpg.isEmpty()) QMessageBox::warning(this, tr("Foto"), error);
+    else cambiarFoto(jpg);
 }
 
 void DialogoProducto::showEvent(QShowEvent* evento)
@@ -142,6 +203,8 @@ void DialogoProducto::armarColumnas(const QList<Columna>& columnas, const Produc
     }
     for (const Columna& c : columnas)
         if (c.clave == QLatin1String(CLAVE_PRECIOS)) ui->labelPrecios->setText(c.nombre + QLatin1Char(':'));
+
+    ui->labelFoto->setText(tr("Foto:"));
 
     // Una fila por cada columna propia, antes de las notas
     int filaNotas = ui->formulario->rowCount();

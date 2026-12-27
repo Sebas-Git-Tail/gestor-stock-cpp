@@ -15,6 +15,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ar.gestorstock.app.Controlador
 import ar.gestorstock.app.Formulario
+import ar.gestorstock.app.FotoNueva
 import ar.gestorstock.app.nucleo.*
 import com.sebastian.comun.ui.Dialogo
 import com.sebastian.comun.ui.colores
@@ -58,10 +59,13 @@ fun PantallaEditor(c: Controlador, id: Long, codigoInicial: String, alVolver: ()
     var f by remember(id) { mutableStateOf(if (nuevo && codigoInicial.isNotEmpty()) inicial.copy(codigo = codigoInicial) else inicial) }
     var error by remember { mutableStateOf("") }
     var confirmar by remember { mutableStateOf(false) }
+    var fotoNueva by remember(id) { mutableStateOf<FotoNueva?>(null) }          // null = no se tocó
+    var achicando by remember { mutableStateOf(false) }
+    val fotoGuardada = remember(id, c.revision) { if (nuevo) null else c.foto(id) }
 
     fun guardar() {
-        val e = c.guardarProducto(f)
-        if (e.isEmpty()) { c.avisar("Producto guardado"); alVolver() } else error = e
+        val e = c.guardarProducto(f, fotoNueva)
+        if (e.isEmpty()) alVolver() else error = e
     }
 
     Pagina(if (nuevo) "Producto nuevo" else "Editar producto", alVolver, acciones = {
@@ -69,6 +73,8 @@ fun PantallaEditor(c: Controlador, id: Long, codigoInicial: String, alVolver: ()
     }) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val nueva = fotoNueva
+            FotoEditor(c, if (nueva != null) nueva.jpg else fotoGuardada, achicando, { achicando = it }) { fotoNueva = FotoNueva(it) }
             for (col in c.columnas) {
                 if (col.clave == CLAVE_PRECIOS) continue
                 val sufijo = when {
@@ -109,7 +115,7 @@ fun PantallaEditor(c: Controlador, id: Long, codigoInicial: String, alVolver: ()
                 colors = ButtonDefaults.textButtonColors(contentColor = colores.azul)) { Text("+ Agregar precio") }
 
             if (error.isNotEmpty()) Text(error, color = ROJO_ERROR)
-            Button(::guardar, Modifier.fillMaxWidth().height(48.dp),
+            Button(::guardar, Modifier.fillMaxWidth().height(48.dp), enabled = !achicando,
                 colors = ButtonDefaults.buttonColors(containerColor = colores.acento, contentColor = Color.White)) { Text("Guardar") }
         }
     }
