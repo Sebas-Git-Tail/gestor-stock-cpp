@@ -5,6 +5,7 @@
 #include "dialogoproducto.h"
 #include "dialogoreportes.h"
 #include "dialogohistorial.h"
+#include "dialogocaja.h"
 #include "dialogocompras.h"
 #include "dialogopendientes.h"
 #include "dialogosincronizacion.h"
@@ -182,6 +183,7 @@ void VentanaPrincipal::conectar()
     connect(ui->actionHistorial, &QAction::triggered, this, &VentanaPrincipal::historial);
     connect(ui->actionPendientes, &QAction::triggered, this, &VentanaPrincipal::pendientes);
     connect(ui->actionQueComprar, &QAction::triggered, this, &VentanaPrincipal::queComprar);
+    connect(ui->actionCaja, &QAction::triggered, this, &VentanaPrincipal::cierreDeCaja);
     connect(ui->labelAvisos, &QLabel::linkActivated, this, [this] { abrirReportes(true); });
     ui->tablaProductos->installEventFilter(this);   // Ctrl+C y Ctrl+V cuando la tabla tiene el foco
 
@@ -612,6 +614,7 @@ void VentanaPrincipal::armarEstilo()
     botonBarra(ui->actionReportes, QStringLiteral("grafico"));
     botonBarra(ui->actionHistorial, QStringLiteral("reloj"));
     btnPendientes_ = botonBarra(ui->actionPendientes, QStringLiteral("dinero"));
+    botonBarra(ui->actionCaja, QStringLiteral("cuenta"));
     botonBarra(ui->actionQueComprar, QStringLiteral("compra"));
     botonBarra(ui->actionSincronizar, QStringLiteral("sincronizar"));
     botonBarra(ui->actionColumnas, QStringLiteral("columnas"));
@@ -1068,6 +1071,11 @@ void VentanaPrincipal::pendientes()
     DialogoPendientes dialogo(*stock_, this);
     dialogo.exec();
     refrescar();                                  // el número del botón y, si se anuló algo, el stock
+}
+
+void VentanaPrincipal::cierreDeCaja()
+{
+    DialogoCaja(*stock_, this).exec();
 }
 
 void VentanaPrincipal::queComprar()

@@ -2,7 +2,7 @@
 //   codigo | resumen | lista | cambios | pares | olvidar | salir
 //   crear {json producto} | actualizar {json producto} | eliminar id | fijar id n | ajustar id d
 //   operar venta|compra [{"id":..,"c":..,"pr":..,"p":..}] {json datos} | anular id | cobrar id medio | cobrarparte id 0,2 recargo medio
-//   reporte desde hasta | quecomprar semanas AAAA-MM-DD
+//   reporte desde hasta | quecomprar semanas AAAA-MM-DD | caja desde hasta (con hora) | cerrarcaja {json} | borrarcierre id
 //   columna nombre tipo | renombrar id nombre | quitarColumna id | moverColumna id pos
 // Respuestas: PUERTO n | CODIGO n | OK [id] | NO texto | RESUMEN json | LISTA json | CAMBIOS json | PARES n | REPORTE ventas cantidad unidades
 //             EMPAREJADO nombre | SINCRONIZADO r e | FALLO texto
@@ -54,6 +54,10 @@ QJsonArray resumen(Stock& s)
                  .arg(o.fecha.left(10), items.join(','))
              + QStringLiteral("|%1|%2").arg(o.pendiente ? 1 : 0).arg(o.cobrada);
     }
+    const auto f2 = [](double x) { return QString::number(x, 'f', 2); };
+    for (const CierreCaja& x : s.cierresDeCaja())
+        l << QStringList{"caja", x.uuid, x.desde, x.fecha, f2(x.inicial), f2(x.efectivo), f2(x.salidas), f2(x.contado), f2(x.queda), x.nota,
+                         f2(x.efectivoAhora), f2(x.esperado()), textoDiferencia(x.diferencia())}.join(u'|');
     l.sort();
     QJsonArray a;
     for (const QString& x : l) a << x;
@@ -152,6 +156,23 @@ int main(int argc, char* argv[])
             const Reporte r = stock.reporte(QDate::fromString(p.value(0), Qt::ISODate), QDate::fromString(p.value(1), Qt::ISODate));
             decir(QStringLiteral("REPORTE %1 %2 %3").arg(QString::number(r.ventas, 'f', 2)).arg(r.cantidadVentas).arg(r.unidadesVendidas));
         }
+        else if (c == u"caja") {
+            const MovimientoCaja m = stock.movimientoCaja(p.value(0), p.value(1));
+            decir(QStringLiteral("CAJA %1|%2|%3|%4|%5|%6").arg(m.ventas).arg(QString::number(m.cobrado, 'f', 2)).arg(m.devoluciones)
+                      .arg(QString::number(m.devuelto, 'f', 2)).arg(m.ventasSinMedio).arg(QString::number(m.sinMedio, 'f', 2)));
+        }
+        else if (c == u"cerrarcaja") {
+            const QJsonObject o = QJsonDocument::fromJson(resto.toUtf8()).object();
+            CierreCaja x;
+            x.desde = o.value("desde").toString();
+            x.inicial = o.value("inicial").toDouble();
+            x.salidas = o.value("salidas").toDouble();
+            x.contado = o.value("contado").toDouble();
+            x.queda = o.value("queda").toDouble();
+            x.nota = o.value("nota").toString();
+            responder(stock.cerrarCaja(x));
+        }
+        else if (c == u"borrarcierre") responder(stock.borrarCierre(p.value(0).toLongLong()));
         else if (c == u"quecomprar") {
             QJsonArray a;
             for (const ProductoAPedir& x : stock.queComprar(p.value(0).toInt(), QDate::fromString(p.value(1), Qt::ISODate)))

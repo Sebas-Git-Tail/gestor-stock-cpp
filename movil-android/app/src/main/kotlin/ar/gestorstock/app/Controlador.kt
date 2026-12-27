@@ -101,7 +101,7 @@ fun fechaDeIso(iso: String): LocalDate? = fechaIso(iso.take(10))
 /** "26/11/2026" (vacío si no es una fecha). */
 fun fechaCorta(iso: String): String = fechaDeIso(iso)?.format(FORMATO_DIA) ?: ""
 
-private fun fechaHoraCorta(iso: String): String =
+fun fechaHoraCorta(iso: String): String =
     runCatching { LocalDateTime.parse(iso.take(19)).format(FORMATO_DIA_HORA) }.getOrNull() ?: iso
 
 class Controlador(private val contexto: Context, private val stock: Stock) {
@@ -471,6 +471,15 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
 
     /** Devuelve el stock y la deja anulada. */
     fun anularOperacion(id: Long) = resultado(s { anularOperacion(id) })
+
+    // ================================================================ cierre de caja
+
+    fun ahora(): String = Stock.fechaAhora()
+    fun movimientoCaja(desde: String, hasta: String): MovimientoCaja = s { movimientoCaja(desde, hasta) }
+    fun cierresDeCaja(): List<CierreCaja> = s { cierresDeCaja() }
+    /** Devuelven el error ("" si salió bien). */
+    fun cerrarCaja(cierre: CierreCaja) = resultado(s { cerrarCaja(cierre) })
+    fun borrarCierre(id: Long) = resultado(s { borrarCierre(id) })
 
     // ================================================================ qué comprar
 

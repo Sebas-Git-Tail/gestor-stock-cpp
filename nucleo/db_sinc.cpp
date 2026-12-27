@@ -27,6 +27,8 @@ using namespace dbi;
 //   guardan pasados a pesos.
 //   Desde la 2.14.0 «op» puede traer "pend":1 (se cobra después) y "cob":"2026-12-22T10:00:00" (cuándo se cobró).
 //   Una versión anterior los ignora: el stock le queda bien, pero cuenta la venta como cobrada desde el primer día.
+//   {"t":"caja","u":uuid,"mod":ms,"aut":disp,"del":0,"ds":desde,"f":cuándo,"ini":5000.0,"ef":24500.0,"sal":0.0,
+//    "con":29500.0,"q":5000.0,"nt":nota}   (2.17.0, cierre de caja; las anteriores no conocen «caja» y la saltean)
 //   Las versiones anteriores los ignoran; el stock de una anulación viaja como ajustes («aj»), que sí entienden.
 
 QJsonObject Stock::jsonColumna(qint64 id) const
@@ -98,6 +100,25 @@ QJsonObject Stock::jsonOperacion(qint64 id) const
     return o;
 }
 
+QJsonObject Stock::jsonCierre(qint64 id) const
+{
+    QSqlQuery q = consulta(db_, "SELECT uuid, modificado, autor, borrado, desde, fecha, inicial, efectivo, salidas, contado, queda, nota "
+                                "FROM cierres_caja WHERE id = ?", {id});
+    if (!q.next()) return {};
+    QJsonObject o{{"t", "caja"}, {"u", q.value(0).toString()}, {"mod", q.value(1).toLongLong()}, {"aut", q.value(2).toString()},
+                  {"del", q.value(3).toInt()}};
+    if (q.value(3).toInt()) return o;
+    o.insert(QStringLiteral("ds"), q.value(4).toString());
+    o.insert(QStringLiteral("f"), q.value(5).toString());
+    o.insert(QStringLiteral("ini"), q.value(6).toDouble());
+    o.insert(QStringLiteral("ef"), q.value(7).toDouble());
+    o.insert(QStringLiteral("sal"), q.value(8).toDouble());
+    o.insert(QStringLiteral("con"), q.value(9).toDouble());
+    o.insert(QStringLiteral("q"), q.value(10).toDouble());
+    o.insert(QStringLiteral("nt"), q.value(11).toString());
+    return o;
+}
+
 QJsonArray Stock::cambiosDesde(qint64 desde) const
 {
     QJsonArray filas;
@@ -112,6 +133,7 @@ QJsonArray Stock::cambiosDesde(qint64 desde) const
         for (qint64 id : ids("productos")) filas << jsonProducto(id);
         for (qint64 id : ids("ajustes_stock")) filas << jsonAjuste(id);
         for (qint64 id : ids("operaciones")) filas << jsonOperacion(id);
+        for (qint64 id : ids("cierres_caja")) filas << jsonCierre(id);
     } catch (const std::exception&) {
     }
     return filas;
@@ -129,7 +151,9 @@ QJsonArray Stock::filasPorUuid(const QStringList& uuids) const
             id = valor(db_, "SELECT id FROM ajustes_stock WHERE uuid = ?", {u});
             if (id.isValid()) { filas << jsonAjuste(id.toLongLong()); continue; }
             id = valor(db_, "SELECT id FROM operaciones WHERE uuid = ?", {u});
-            if (id.isValid()) filas << jsonOperacion(id.toLongLong());
+            if (id.isValid()) { filas << jsonOperacion(id.toLongLong()); continue; }
+            id = valor(db_, "SELECT id FROM cierres_caja WHERE uuid = ?", {u});
+            if (id.isValid()) filas << jsonCierre(id.toLongLong());
         }
     } catch (const std::exception&) {
     }
@@ -143,7 +167,7 @@ ResultadoAplicar Stock::aplicarCambios(const QJsonArray& filas)
         Transaccion t(db_);
         QSet<QString> tocados;       // productos cuya cantidad hay que volver a calcular
         // Primero las columnas (los productos las nombran por uuid), después productos, ajustes y ventas/compras
-        for (const char* tipoFila : {"col", "prod", "aj", "op"}) {
+        for (const char* tipoFila : {"col", "prod", "aj", "op", "caja"}) {
             for (const QJsonValue& v : filas) {
                 const QJsonObject o = v.toObject();
                 if (o.value(QLatin1String("t")).toString() != QLatin1String(tipoFila)) continue;
@@ -266,6 +290,35 @@ ResultadoAplicar Stock::aplicarCambios(const QJsonArray& filas)
                         ++r.aplicadas;
                     }
                     r.aceptadas << uuid;
+                } else if (qstrcmp(tipoFila, "caja") == 0) {
+                    const bool pide = uuid.startsWith(QLatin1String(PREFIJO_PIDE));
+                    const QString fecha = o.value(QLatin1String("f")).toString();
+                    if (!del && (pide || fecha.isEmpty())) { ++r.ignoradas; continue; }
+                    QSqlQuery q = consulta(db_, "SELECT id, modificado, autor FROM cierres_caja WHERE uuid = ?", {uuid});
+                    qint64 id = 0;
+                    if (q.next()) {
+                        id = q.value(0).toLongLong();
+                        if (!ganaRemota(mod, aut, q.value(1).toLongLong(), q.value(2).toString())) {
+                            if (mod != q.value(1).toLongLong() || aut != q.value(2).toString()) r.ganadorasLocales << uuid;
+                            continue;
+                        }
+                        // Un cierre no cambia: lo único que puede llegar es que se borró
+                        consulta(db_, "UPDATE cierres_caja SET borrado = ?, modificado = ?, autor = ?, cambio = ? WHERE id = ?",
+                                 {del, mod, aut, siguienteCambio(), id});
+                    } else {
+                        const auto plata = [&o](const char* clave) { return aCentavos(o.value(QLatin1String(clave)).toDouble()); };
+                        consulta(db_, "INSERT INTO cierres_caja (uuid, desde, fecha, inicial, efectivo, salidas, contado, queda, nota, "
+                                      "borrado, modificado, autor, cambio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                 {uuid, texto(o.value(QLatin1String("ds")).toString()), texto(fecha), plata("ini"), plata("ef"), plata("sal"),
+                                  plata("con"), plata("q"), texto(o.value(QLatin1String("nt")).toString()), del, mod, aut, siguienteCambio()});
+                    }
+                    r.aceptadas << uuid;
+                    if (pide) {                             // el otro se acaba de actualizar: van todos los de acá
+                        QSqlQuery c = consulta(db_, "SELECT uuid FROM cierres_caja WHERE uuid NOT LIKE 'pide-%' ORDER BY id");
+                        while (c.next()) r.ganadorasLocales << c.value(0).toString();
+                    } else {
+                        ++r.aplicadas;
+                    }
                 } else {
                     const QString anulada = o.value(QLatin1String("anul")).toString();
                     const bool pendiente = o.value(QLatin1String("pend")).toInt() != 0;

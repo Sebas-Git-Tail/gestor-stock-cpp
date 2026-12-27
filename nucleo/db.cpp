@@ -117,6 +117,22 @@ const char* const ESQUEMA[] = {
     "CREATE INDEX IF NOT EXISTS idx_ajustes_producto ON ajustes_stock(producto_uuid)",
     "CREATE INDEX IF NOT EXISTS idx_ajustes_cambio ON ajustes_stock(cambio)",
 
+    // Cierres de caja (2.17.0). Las versiones anteriores no conocen esta tabla y la dejan como está
+    "CREATE TABLE IF NOT EXISTS cierres_caja ("
+    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    " uuid TEXT NOT NULL UNIQUE,"
+    " desde TEXT NOT NULL DEFAULT '',"
+    " fecha TEXT NOT NULL DEFAULT '',"
+    " inicial REAL NOT NULL DEFAULT 0,"
+    " efectivo REAL NOT NULL DEFAULT 0,"
+    " salidas REAL NOT NULL DEFAULT 0,"
+    " contado REAL NOT NULL DEFAULT 0,"
+    " queda REAL NOT NULL DEFAULT 0,"
+    " nota TEXT NOT NULL DEFAULT ''," COLUMNAS_SINC ","
+    " borrado INTEGER NOT NULL DEFAULT 0)",
+
+    "CREATE INDEX IF NOT EXISTS idx_cierres_cambio ON cierres_caja(cambio)",
+
     // Dispositivos emparejados
     "CREATE TABLE IF NOT EXISTS pares ("
     " dispositivo TEXT PRIMARY KEY,"
@@ -210,6 +226,7 @@ Stock::Stock(const QString& ruta)
         const int version = valor(db_, "PRAGMA user_version").toInt();
         if (version > VERSION_ESQUEMA)
             throw ErrorBD("La base es de una versión más nueva del programa. Actualizá Gestor de Stock.");
+        const bool sinCierres = !existeTabla(QStringLiteral("cierres_caja"));
         if (existeTabla(QStringLiteral("productos")) && version < 4) {      // base de la 2.1.0 o anterior
             if (ruta != QLatin1String(":memory:")) {
                 // Por las dudas: copia de la base tal como estaba, antes de rehacerla
@@ -237,6 +254,7 @@ Stock::Stock(const QString& ruta)
         }
         asegurarColumnaGanancia();
         asegurarColumnasOperaciones();
+        if (sinCierres) pedirCierresDeCaja();
         abierta_ = true;
     } catch (const std::exception& e) {
         errorApertura_ = QString::fromUtf8(e.what());
@@ -431,6 +449,18 @@ void Stock::asegurarColumnasOperaciones()
         while (q.next()) ids << q.value(0).toLongLong();
         for (qint64 id : ids) consulta(db_, "UPDATE operaciones SET cambio = ? WHERE id = ?", {siguienteCambio(), id});
     }
+    t.confirmar();
+}
+
+// 2.17.0: si el otro equipo se actualizó antes, sus cierres de caja ya pudieron pasar por acá sin que se guardaran, y
+// no los vuelve a mandar. Esta fila (que no es un cierre: va marcada como borrada) se los pide: el que la recibe
+// contesta con todos los suyos en la misma sincronización (ver aplicarCambios). Sin equipos emparejados no hace falta.
+void Stock::pedirCierresDeCaja()
+{
+    if (valor(db_, "SELECT COUNT(*) FROM pares").toInt() == 0) return;
+    Transaccion t(db_);
+    const QSqlQuery q = consulta(db_, "INSERT INTO cierres_caja (uuid, borrado) VALUES (?, 1)", {QLatin1String(PREFIJO_PIDE) + dispositivo_});
+    marcar("cierres_caja", q.lastInsertId().toLongLong());
     t.confirmar();
 }
 

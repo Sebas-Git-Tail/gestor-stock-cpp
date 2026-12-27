@@ -363,3 +363,18 @@ QString textoPedido(const QList<QPair<QString, int>>& productos)
         if (cantidad > 0) renglones << QStringLiteral("• ") + QString::number(cantidad) + QStringLiteral(" × ") + nombre.simplified();
     return renglones.isEmpty() ? QString() : QStringLiteral("Hola, te paso el pedido:\n") + renglones.join(QLatin1Char('\n'));
 }
+
+// ====================================================================== cierre de caja
+
+QString textoDiferencia(double diferencia)
+{
+    if (diferencia == 0) return QStringLiteral("Justo");
+    return (diferencia > 0 ? QStringLiteral("Sobran ") : QStringLiteral("Faltan ")) + formatearPrecio(std::abs(diferencia));
+}
+
+QString inicioDeCaja(const QString& ultimoCierre, const QString& ahora)
+{
+    const QDate cierre = QDate::fromString(ultimoCierre.left(10), Qt::ISODate), hoy = QDate::fromString(ahora.left(10), Qt::ISODate);
+    if (cierre.isValid() && cierre.daysTo(hoy) <= 7) return ultimoCierre;
+    return ahora.left(10) + QStringLiteral("T00:00:00");
+}

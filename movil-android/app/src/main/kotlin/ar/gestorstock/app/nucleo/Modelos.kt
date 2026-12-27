@@ -156,6 +156,23 @@ data class Reporte(
     var masVendidos: List<ProductoVendido> = emptyList(),
 )
 
+/** Lo cobrado en efectivo en un período (ver Stock.movimientoCaja; los campos están explicados en modelos.h de la PC). */
+data class MovimientoCaja(val ventas: Int = 0, val cobrado: Double = 0.0, val devoluciones: Int = 0, val devuelto: Double = 0.0,
+                          val ventasSinMedio: Int = 0, val sinMedio: Double = 0.0) {
+    val efectivo get() = aCentavos(cobrado - devuelto) + 0.0
+}
+
+/**
+ * Un cierre de caja: cuenta lo cobrado después de [desde] y hasta [fecha]. No cambia más; se puede borrar.
+ * [efectivoAhora]: la misma cuenta hecha ahora; cambia si después llegaron ventas del otro equipo.
+ */
+data class CierreCaja(val id: Long = 0, val uuid: String = "", val desde: String = "", val fecha: String = "", val inicial: Double = 0.0,
+                      val efectivo: Double = 0.0, val salidas: Double = 0.0, val contado: Double = 0.0, val queda: Double = 0.0,
+                      val nota: String = "", val efectivoAhora: Double = 0.0) {
+    val esperado get() = aCentavos(inicial + efectivo - salidas) + 0.0
+    val diferencia get() = aCentavos(contado - esperado) + 0.0          // + sobra, − falta
+}
+
 /**
  * Un producto que conviene pedir (ver Stock.queComprar). [dias]: en cuántos se vendieron, contando solo los que tuvo stock.
  * [otroProveedor]: «SOL/LUNA» va con SOL y acá queda LUNA.

@@ -804,6 +804,99 @@ private slots:
         QCOMPARE(enCel.precios.size(), 2);
         QCOMPARE(resumen(e.pc), resumen(e.cel));
     }
+
+    void losCierresDeCajaViajan()
+    {
+        Escenario e;
+        e.pc.crear(producto("Avena", 10));
+        QVERIFY(e.emparejar());
+        QVERIFY(e.pc.registrarOperacion(TipoOperacion::Venta, {{idDe(e.pc, "Avena"), 1, QString(), 1500.5}}, {"Efectivo", "", 0}).ok);
+        CierreCaja c;
+        c.desde = "2020-01-01T00:00:00";
+        c.inicial = 1000;
+        c.salidas = 100;
+        c.contado = 2400;
+        c.queda = 1000;
+        c.nota = "Faltó cambio";
+        QVERIFY(e.pc.cerrarCaja(c).ok);
+        QVERIFY(e.sincronizar().ok);
+        QCOMPARE(e.cel.cierresDeCaja().size(), 1);
+        const CierreCaja a = e.pc.cierresDeCaja().first(), b = e.cel.cierresDeCaja().first();
+        QCOMPARE(b.uuid, a.uuid);
+        QCOMPARE(b.desde, a.desde);
+        QCOMPARE(b.fecha, a.fecha);
+        QCOMPARE(b.efectivo, 1500.5);
+        QCOMPARE(b.efectivoAhora, 1500.5);
+        QCOMPARE(b.diferencia(), -0.5);
+        QCOMPARE(b.queda, 1000.0);
+        QCOMPARE(b.nota, a.nota);
+        // Se borra en el celular y se va de la PC; no vuelve
+        QVERIFY(e.cel.borrarCierre(b.id).ok);
+        QVERIFY(e.sincronizar().ok);
+        QVERIFY(e.pc.cierresDeCaja().isEmpty());
+        const ResultadoSinc r = e.sincronizar();
+        QVERIFY(r.ok);
+        QCOMPARE(r.recibidas + r.enviadas, 0);
+        QVERIFY(e.cel.cierresDeCaja().isEmpty());
+    }
+
+    void alActualizarseLleganLosCierresQueYaHabianPasado()
+    {
+        QTemporaryDir dir;
+        const QString ruta = dir.filePath("vieja.db");
+        Stock otro(":memory:");
+        CierreCaja c;
+        c.contado = 500;
+        QVERIFY(otro.cerrarCaja(c).ok);
+        c.contado = 800;
+        QVERIFY(otro.cerrarCaja(c).ok);
+        QVERIFY(otro.borrarCierre(otro.cierresDeCaja().first().id).ok);
+        const auto sql = [&ruta](const QString& sentencia) {
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "vieja");
+                db.setDatabaseName(ruta);
+                QVERIFY(db.open());
+                QVERIFY(QSqlQuery(db).exec(sentencia));
+                db.close();
+            }
+            QSqlDatabase::removeDatabase("vieja");
+        };
+        qint64 enviado = 0;
+        {
+            Stock vieja(ruta);
+            enviado = vieja.secuencia();
+        }
+        sql("DROP TABLE cierres_caja");                             // como la dejó la 2.16
+        {
+            Stock sola(ruta);                                       // sin equipos emparejados no pide nada
+            QCOMPARE(sola.cambiosDesde(enviado).size(), 0);
+            Par p;
+            p.dispositivo = otro.dispositivo();
+            p.nombre = "Celular";
+            p.secreto = "x";
+            sola.guardarPar(p);
+        }
+        sql("DROP TABLE cierres_caja");
+        {
+            Stock nueva(ruta);
+            const QJsonArray salen = nueva.cambiosDesde(enviado);
+            QCOMPARE(salen.size(), 1);
+            QVERIFY(nueva.cierresDeCaja().isEmpty());               // el pedido no es un cierre
+            const ResultadoAplicar r = otro.aplicarCambios(salen);
+            QVERIFY(r.ok);
+            QCOMPARE(r.aplicadas, 0);
+            QCOMPARE(r.ganadorasLocales.size(), 2);                 // también el borrado
+            QCOMPARE(otro.cierresDeCaja().size(), 1);
+            const ResultadoAplicar vuelta = nueva.aplicarCambios(otro.filasPorUuid(r.ganadorasLocales));
+            QVERIFY(vuelta.ok && vuelta.ganadorasLocales.isEmpty());
+            QCOMPARE(nueva.cierresDeCaja().size(), 1);
+            QCOMPARE(nueva.cierresDeCaja().first().uuid, otro.cierresDeCaja().first().uuid);
+            QVERIFY(otro.aplicarCambios(salen).ganadorasLocales.isEmpty());      // si vuelve a llegar, no contesta de nuevo
+            enviado = nueva.secuencia();
+        }
+        Stock otraVez(ruta);                                        // una sola vez, no cada vez que se abre
+        QCOMPARE(otraVez.cambiosDesde(enviado).size(), 0);
+    }
 };
 
 QTEST_MAIN(TstSinc)

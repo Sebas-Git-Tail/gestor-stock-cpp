@@ -3,6 +3,18 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.17.0 (27/12/2026)
+- Nuevo: «Cierre de caja» (en la PC, arriba; en el celular, en el menú). Dice cuánto efectivo tendría que haber según lo
+  que se cobró, escribís cuánto hay y queda anotado si está justo, sobra o falta.
+- Se cuentan las ventas en efectivo desde el último cierre, y las pendientes el día que las pagan. Si anulás una venta
+  en efectivo que ya habías contado, esa plata se resta.
+- Si dejás cambio en la caja o sacaste plata para pagar algo, anotalo ahí mismo. Lo que queda pasa solo al cierre siguiente.
+- Las ventas sin medio de pago no se cuentan, y avisa cuántas son.
+- Los cierres anteriores quedan en una lista. Si te equivocaste en uno, se puede borrar: las ventas no cambian.
+- La PC y el celular se pueden actualizar por separado. Para ver los cierres en los dos, tienen que tener los dos esta versión.
+- [Sebastián] Tabla nueva `cierres_caja` y fila «caja» en la sincronización; el esquema sigue en 4 y las versiones
+  anteriores la ignoran. El equipo que se actualiza después pide los cierres que se perdió y llegan en la misma sincronización.
+
 ## 2.16.0 (27/12/2026)
 - Nuevo: «Qué comprar» (en la PC, arriba; en el celular, en el menú). Mira cuánto se vendió de cada producto en las
   últimas 8 semanas y cuánto queda, y arma el pedido de cada proveedor.

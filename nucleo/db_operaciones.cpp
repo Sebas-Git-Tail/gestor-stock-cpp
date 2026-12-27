@@ -670,3 +670,116 @@ QList<ProductoAPedir> Stock::queComprar(int semanas, const QDate& hoy) const
     }
     return lista;
 }
+
+// ====================================================================== cierre de caja
+
+namespace {
+// Cada venta ya cobrada, con lo que importa para la caja
+struct CobroCaja { QString cuando, anulada; bool efectivo, sinMedio; double total; };
+
+QList<CobroCaja> cobrosDeCaja(const QSqlDatabase& db)
+{
+    QList<CobroCaja> lista;
+    // Una pendiente entra en la caja cuando se cobra. Las que se reemplazaron al cobrarlas nunca se cobraron: no están
+    QSqlQuery q = consulta(db, "SELECT CASE WHEN pendiente = 1 THEN cobrada ELSE fecha END, anulada, medio_pago, total FROM operaciones "
+                               "WHERE tipo = 'venta' AND (pendiente = 0 OR cobrada != '') ORDER BY fecha, uuid");
+    while (q.next()) {
+        const QString medio = normalizarBusqueda(q.value(2).toString().simplified());
+        lista.append({q.value(0).toString(), q.value(1).toString(), medio == QLatin1String("efectivo"), medio.isEmpty(), q.value(3).toDouble()});
+    }
+    return lista;
+}
+
+// La plata se mueve dos veces: entra al cobrar y sale si después se anula. Lo cobrado y anulado en el mismo período no
+// cuenta; lo que se anula más tarde sigue contando acá y se descuenta en el período en que se devolvió.
+MovimientoCaja sumarCaja(const QList<CobroCaja>& cobros, const QString& desde, const QString& hasta)
+{
+    MovimientoCaja m;
+    for (const CobroCaja& c : cobros) {
+        const bool entro = c.cuando > desde && c.cuando <= hasta;
+        const bool salio = !c.anulada.isEmpty() && c.anulada > desde && c.anulada <= hasta;
+        if (entro == salio) continue;
+        if (c.efectivo && entro) { ++m.ventas; m.cobrado += c.total; }
+        else if (c.efectivo && c.cuando <= desde) { ++m.devoluciones; m.devuelto += c.total; }
+        else if (c.sinMedio && entro && c.anulada.isEmpty()) { ++m.ventasSinMedio; m.sinMedio += c.total; }
+    }
+    m.cobrado = aCentavos(m.cobrado);
+    m.devuelto = aCentavos(m.devuelto);
+    m.sinMedio = aCentavos(m.sinMedio);
+    return m;
+}
+}
+
+MovimientoCaja Stock::movimientoCaja(const QString& desde, const QString& hasta) const
+{
+    try {
+        return sumarCaja(cobrosDeCaja(db_), desde, hasta);
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+Resultado Stock::cerrarCaja(const CierreCaja& c)
+{
+    for (double monto : {c.inicial, c.salidas, c.contado, c.queda})
+        if (!(monto >= 0)) return {false, QStringLiteral("La plata no puede ser un número negativo."), 0};
+    if (aCentavos(c.queda) > aCentavos(c.contado)) return {false, QStringLiteral("No puede quedar más plata de la que hay en la caja."), 0};
+    try {
+        Transaccion t(db_);
+        const QString fecha = c.fecha.isEmpty() ? QDateTime::currentDateTime().toString(Qt::ISODate) : c.fecha;
+        const double efectivo = sumarCaja(cobrosDeCaja(db_), c.desde, fecha).efectivo();
+        const QSqlQuery q = consulta(db_, "INSERT INTO cierres_caja (uuid, desde, fecha, inicial, efectivo, salidas, contado, queda, nota) "
+                                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                     {uuidNuevo(), texto(c.desde), fecha, aCentavos(c.inicial), efectivo, aCentavos(c.salidas),
+                                      aCentavos(c.contado), aCentavos(c.queda), texto(c.nota.simplified())});
+        const qint64 id = q.lastInsertId().toLongLong();
+        marcar("cierres_caja", id);
+        t.confirmar();
+        return {true, QString(), id};
+    } catch (const std::exception& e) {
+        return {false, QString::fromUtf8(e.what()), 0};
+    }
+}
+
+QList<CierreCaja> Stock::cierresDeCaja(int limite) const
+{
+    QList<CierreCaja> lista;
+    try {
+        QSqlQuery q = consulta(db_, "SELECT id, uuid, desde, fecha, inicial, efectivo, salidas, contado, queda, nota FROM cierres_caja "
+                                    "WHERE borrado = 0 ORDER BY fecha DESC, uuid LIMIT ?", {limite});
+        while (q.next()) {
+            CierreCaja c;
+            c.id = q.value(0).toLongLong();
+            c.uuid = q.value(1).toString();
+            c.desde = q.value(2).toString();
+            c.fecha = q.value(3).toString();
+            c.inicial = q.value(4).toDouble();
+            c.efectivo = q.value(5).toDouble();
+            c.salidas = q.value(6).toDouble();
+            c.contado = q.value(7).toDouble();
+            c.queda = q.value(8).toDouble();
+            c.nota = q.value(9).toString();
+            lista << c;
+        }
+        if (lista.isEmpty()) return lista;
+        const QList<CobroCaja> cobros = cobrosDeCaja(db_);
+        for (CierreCaja& c : lista) c.efectivoAhora = sumarCaja(cobros, c.desde, c.fecha).efectivo();
+    } catch (const std::exception&) {
+    }
+    return lista;
+}
+
+Resultado Stock::borrarCierre(qint64 id)
+{
+    try {
+        Transaccion t(db_);
+        if (!valor(db_, "SELECT id FROM cierres_caja WHERE id = ? AND borrado = 0", {id}).isValid())
+            return {false, QStringLiteral("Ese cierre ya no existe."), id};
+        consulta(db_, "UPDATE cierres_caja SET borrado = 1 WHERE id = ?", {id});
+        marcar("cierres_caja", id);
+        t.confirmar();
+        return {true, QString(), id};
+    } catch (const std::exception& e) {
+        return {false, QString::fromUtf8(e.what()), id};
+    }
+}

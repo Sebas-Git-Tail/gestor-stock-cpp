@@ -1272,6 +1272,118 @@ private slots:
         QVERIFY(s.eliminarColumna(s.columnaPorClave(CLAVE_STOCK_MIN)->id).ok);
         QCOMPARE(pedido(2), QStringList());
     }
+
+    // 2.17.0: cuánto efectivo tendría que haber. Las horas se corren a mano.
+    void cierreDeCaja()
+    {
+        QTemporaryDir dir;
+        const QString ruta = dir.filePath("caja.db");
+        Stock s(ruta);
+        const auto sql = [&ruta](const QString& sentencia) {
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "horas");
+                db.setDatabaseName(ruta);
+                QVERIFY(db.open());
+                QSqlQuery q(db);
+                QVERIFY2(q.exec(sentencia), qPrintable(q.lastError().text()));
+                db.close();
+            }
+            QSqlDatabase::removeDatabase("horas");
+        };
+        const auto poner = [&](qint64 id, const char* campo, const char* cuando) {
+            sql(QStringLiteral("UPDATE operaciones SET %1 = '%2' WHERE id = %3").arg(QLatin1String(campo), QLatin1String(cuando)).arg(id));
+        };
+        const qint64 avena = s.crear(producto("Avena", 1000, {})).id;
+        const auto vender = [&](double precio, const char* medio, const char* cuando, bool pendiente = false) {
+            DatosVenta d;
+            d.medioPago = QString::fromUtf8(medio);
+            d.pendiente = pendiente;
+            d.cliente = pendiente ? "Juana" : "";
+            const auto r = s.registrarOperacion(TipoOperacion::Venta, {{avena, 1, QString(), precio}}, d);
+            poner(r.id, "fecha", cuando);
+            return r.id;
+        };
+        const QString ayer = "2026-12-25T20:00:00", hoy = "2026-12-26T20:40:00";
+        const qint64 vieja = vender(700, "Efectivo", "2026-12-25T19:00:00");         // de antes del cierre de ayer
+        vender(50, "Efectivo", "2026-12-25T20:00:00");                                // justo al cerrar: es de ayer
+        vender(1000, "Efectivo", "2026-12-26T09:00:00");
+        vender(200.10, " efectivo ", "2026-12-26T20:40:00");                          // justo ahora: es de hoy
+        vender(5000, "Transferencia", "2026-12-26T09:30:00");
+        vender(80, "", "2026-12-26T10:00:00");
+        vender(9000, "Efectivo", "2026-12-26T20:40:01");                              // después
+        const qint64 arrepentido = vender(3000, "Efectivo", "2026-12-26T11:00:00");
+        QVERIFY(s.anularOperacion(arrepentido).ok);
+        poner(arrepentido, "anulada", "2026-12-26T11:05:00");                         // entró y salió: nada
+        // Pendientes: entran el día que se cobran, con su recargo; lo que falta cobrar, no
+        const qint64 fiada = vender(300, "", "2026-12-20T10:00:00", true);
+        vender(400, "", "2026-12-26T12:00:00", true);
+        QVERIFY(s.cobrar({{fiada, {}}}, "Efectivo", 10, true).ok);
+        for (const Operacion& o : s.operaciones()) if (!o.cobrada.isEmpty()) poner(o.id, "cobrada", "2026-12-26T13:00:00");
+        poner(fiada, "anulada", "2026-12-26T13:00:00");                               // la reemplazó la que tiene el recargo
+
+        MovimientoCaja m = s.movimientoCaja(ayer, hoy);
+        QCOMPARE(m.ventas, 3);
+        QCOMPARE(m.cobrado, 1530.10);
+        QCOMPARE(m.devoluciones, 0);
+        QCOMPARE(m.ventasSinMedio, 1);
+        QCOMPARE(m.sinMedio, 80.0);
+        QCOMPARE(s.movimientoCaja("2026-12-25T00:00:00", ayer).efectivo(), 750.0);
+        // Hoy devuelven algo de ayer: esa plata sale hoy, y lo de ayer no cambia
+        QVERIFY(s.anularOperacion(vieja).ok);
+        poner(vieja, "anulada", "2026-12-26T15:00:00");
+        m = s.movimientoCaja(ayer, hoy);
+        QCOMPARE(m.devoluciones, 1);
+        QCOMPARE(m.devuelto, 700.0);
+        QCOMPARE(m.efectivo(), 830.10);
+        QCOMPARE(s.movimientoCaja("2026-12-25T00:00:00", ayer).efectivo(), 750.0);
+
+        // Cerrar
+        QVERIFY(s.cierresDeCaja().isEmpty());
+        CierreCaja c;
+        c.desde = ayer;
+        c.fecha = hoy;
+        c.inicial = 2000;
+        c.salidas = 330.10;
+        c.contado = 2300;
+        c.queda = 2500;
+        QVERIFY(!s.cerrarCaja(c).ok);                                                 // no puede quedar más de lo que hay
+        c.queda = -1;
+        QVERIFY(!s.cerrarCaja(c).ok);
+        c.queda = 2000;
+        c.nota = "  le pagué al  proveedor ";
+        c.efectivo = 99999;                                                           // lo calcula la base, no la pantalla
+        const Resultado r = s.cerrarCaja(c);
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QCOMPARE(s.cierresDeCaja().size(), 1);
+        CierreCaja g = s.cierresDeCaja().first();
+        QCOMPARE(g.efectivo, 830.10);
+        QCOMPARE(g.esperado(), 2500.0);
+        QCOMPARE(g.diferencia(), -200.0);
+        QCOMPARE(g.nota, QString("le pagué al proveedor"));
+        QCOMPARE(g.efectivoAhora, g.efectivo);
+        // Aparece una venta de antes del cierre (la que tenía el celular sin sincronizar): lo anotado queda, y se avisa
+        vender(200, "Efectivo", "2026-12-26T18:00:00");
+        g = s.cierresDeCaja().first();
+        QCOMPARE(g.efectivo, 830.10);
+        QCOMPARE(g.efectivoAhora, 1030.10);
+
+        // El siguiente, sin fecha: es ahora. Quedan ordenados y se puede borrar uno
+        c = CierreCaja{};
+        c.desde = hoy;
+        c.inicial = g.queda;
+        c.contado = 11000;
+        QVERIFY(s.cerrarCaja(c).ok);
+        QCOMPARE(s.cierresDeCaja().size(), 2);
+        QCOMPARE(s.cierresDeCaja(1).size(), 1);
+        g = s.cierresDeCaja().first();
+        QVERIFY(g.fecha > hoy);
+        QCOMPARE(g.efectivo, 9000.0);
+        QCOMPARE(g.diferencia(), 0.0);
+        QVERIFY(s.borrarCierre(g.id).ok);
+        QVERIFY(!s.borrarCierre(g.id).ok);
+        QCOMPARE(s.cierresDeCaja().size(), 1);
+        QCOMPARE(s.cierresDeCaja().first().fecha, hoy);
+    }
 };
 
 QTEST_MAIN(TstDb)

@@ -4,6 +4,7 @@
 #include "dialogoproducto.h"
 #include "dialogoreportes.h"
 #include "dialogohistorial.h"
+#include "dialogocaja.h"
 #include "dialogocompras.h"
 #include "dialogopendientes.h"
 #include "dialogosincronizacion.h"
@@ -1768,6 +1769,146 @@ private slots:
         DialogoCompras otra(*stock_, ajustes_.get());
         QCOMPARE(otra.findChild<QComboBox*>("comboSemanas")->currentText(), QString("1 mes"));
         QCOMPARE(otra.spinPedir(1)->value(), 22);
+    }
+
+    void cierreDeCaja()
+    {
+        const auto vender = [&](double precio, const QString& medio) {
+            DatosVenta d;
+            d.medioPago = medio;
+            const auto r = stock_->registrarOperacion(TipoOperacion::Venta, {{id(0), 1, QString(), precio}}, d);
+            QVERIFY2(r.ok, qPrintable(r.error));
+        };
+        // Se abre con el botón de arriba
+        auto w = abrir();
+        QToolButton* boton = nullptr;
+        for (QToolButton* b : w->findChildren<QToolButton*>()) if (b->text().startsWith("Cierre de caja")) boton = b;
+        QVERIFY(boton);
+        bool abierto = false;
+        {
+            Conductor c([&](QWidget* v) { if (auto* d = qobject_cast<DialogoCaja*>(v)) { abierto = true; d->reject(); } });
+            boton->click();
+        }
+        QVERIFY(abierto);
+
+        vender(20000, "Efectivo");
+        vender(4500.5, "Efectivo");
+        vender(9000, "Débito");
+        vender(100, "");
+        DialogoCaja d(*stock_);
+        d.show();
+        QVERIFY(d.minimumSizeHint().width() < 1366 && d.minimumSizeHint().height() < 768 - 90);
+        const auto campo = [&d](const char* n) { return d.findChild<QLineEdit*>(n); };
+        const auto texto = [&d](const char* n) { return d.findChild<QLabel*>(n)->text(); };
+        const auto escribir = [&](const char* n, const QString& t) {         // viniendo de otro campo, con un clic al final
+            QLineEdit* c = campo(n);
+            campo("editNota")->setFocus();
+            QTest::mouseClick(c, Qt::LeftButton, {}, QPoint(c->width() - 4, c->height() / 2));
+            QCoreApplication::processEvents();
+            QTest::keyClicks(c, t);
+        };
+        auto* cerrar = d.findChild<QPushButton*>("btnCerrarCaja");
+        auto* desde = d.findChild<QComboBox*>("comboDesde");
+        QCOMPARE(desde->count(), 1);                                                 // sin cierres: lo de hoy
+        QCOMPARE(d.tabla()->rowCount(), 0);
+        QCOMPARE(texto("labelCobradoTexto"), QString("Se cobró en efectivo (2 ventas)"));
+        QCOMPARE(texto("labelEsperado"), formatearPrecio(24500.5));
+        QVERIFY(texto("labelAviso").contains("1 venta sin medio de pago"));
+        QVERIFY(d.findChild<QLabel*>("labelDevuelto")->isHidden());
+        QVERIFY(!cerrar->isEnabled());                                               // falta contar
+
+        escribir("editInicial", "5000");
+        escribir("editSalidas", "1500,50");
+        QCOMPARE(campo("editInicial")->text(), formatearPrecio(5000));               // al salir del campo queda con formato
+        QCOMPARE(texto("labelEsperado"), formatearPrecio(28000));
+        escribir("editContado", "0");
+        QVERIFY(cerrar->isEnabled());                                                // no hay nada: también vale
+        QCOMPARE(texto("labelDiferencia"), QString("Faltan $ 28.000"));
+        QTest::keyClick(campo("editContado"), Qt::Key_Backspace);
+        QVERIFY(!cerrar->isEnabled() && texto("labelDiferencia").isEmpty());
+        QTest::keyClicks(campo("editContado"), "27.900");
+        QCOMPARE(texto("labelDiferencia"), QString("Faltan $ 100"));
+        QCOMPARE(campo("editQueda")->text(), formatearPrecio(5000));                 // si no la tocan, lo mismo que al empezar
+        QTest::keyClick(campo("editContado"), Qt::Key_Return);                       // Enter no cierra nada
+        QVERIFY(d.isVisible() && stock_->cierresDeCaja().isEmpty());
+        escribir("editQueda", "90000");
+        QVERIFY(!cerrar->isEnabled() && texto("labelDiferencia").contains("No puede quedar"));
+        escribir("editQueda", "3x");
+        QVERIFY(!cerrar->isEnabled() && texto("labelDiferencia").contains("mal escrito"));
+        escribir("editQueda", "3000");
+        campo("editNota")->setText("Pagué la luz");
+        QVERIFY(cerrar->isEnabled());
+
+        // Llega una venta del celular mientras cuenta: no cierra con una cuenta vieja
+        vender(100, "Efectivo");
+        int avisos = 0;
+        {
+            Conductor c([&](QWidget* v) { if (auto* m = qobject_cast<QMessageBox*>(v)) { ++avisos; m->accept(); } });
+            cerrar->click();
+        }
+        QCOMPARE(avisos, 1);
+        QVERIFY(stock_->cierresDeCaja().isEmpty());
+        QCOMPARE(texto("labelDiferencia"), QString("Faltan $ 200"));
+        cerrar->click();
+        QCOMPARE(stock_->cierresDeCaja().size(), 1);
+        const CierreCaja g = stock_->cierresDeCaja().first();
+        QCOMPARE(g.contado, 27900.0);
+        QCOMPARE(g.queda, 3000.0);
+        QCOMPARE(g.salidas, 1500.5);
+        QCOMPARE(g.nota, QString("Pagué la luz"));
+        QCOMPARE(d.tabla()->rowCount(), 1);
+        QVERIFY(texto("labelDiferencia").startsWith("Caja cerrada. Faltan"));
+        QVERIFY(texto("labelDetalle").contains("Quedó en la caja " + formatearPrecio(3000)) && texto("labelDetalle").endsWith("Pagué la luz"));
+        // Queda listo para el próximo: empieza con lo que se dejó
+        QCOMPARE(campo("editInicial")->text(), formatearPrecio(3000));
+        QVERIFY(campo("editContado")->text().isEmpty() && !cerrar->isEnabled());
+        QCOMPARE(desde->count(), 1);                                                 // ya se cerró hoy: solo desde ahí
+        QVERIFY(desde->currentText().startsWith("Desde el último cierre"));
+
+        // Cierran en el celular con esta ventana abierta: no se repite el período, se vuelve a cargar
+        escribir("editContado", "3000");
+        CierreCaja otro;
+        otro.desde = g.fecha;
+        otro.fecha = QDateTime::currentDateTime().addSecs(1).toString(Qt::ISODate);
+        otro.inicial = 3000;
+        otro.contado = 3000;
+        otro.queda = 1000;
+        const Resultado delCelular = stock_->cerrarCaja(otro);
+        QVERIFY(delCelular.ok);
+        avisos = 0;
+        {
+            Conductor c([&](QWidget* v) { if (auto* m = qobject_cast<QMessageBox*>(v)) { ++avisos; m->accept(); } });
+            cerrar->click();
+        }
+        QCOMPARE(avisos, 1);
+        QCOMPARE(stock_->cierresDeCaja().size(), 2);
+        QCOMPARE(d.tabla()->rowCount(), 2);
+        QCOMPARE(campo("editInicial")->text(), formatearPrecio(1000));
+        QVERIFY(stock_->borrarCierre(delCelular.id).ok);
+        escribir("editContado", "1000");
+        {
+            Conductor c([&](QWidget* v) { if (auto* m = qobject_cast<QMessageBox*>(v)) { ++avisos; m->accept(); } });
+            cerrar->click();                                                         // y si lo borraron, también
+        }
+        QCOMPARE(avisos, 2);
+        QCOMPARE(d.tabla()->rowCount(), 1);
+        d.elegir(0);
+
+        // Borrar pregunta, y con Cancelar no borra
+        auto* borrar = d.findChild<QPushButton*>("btnBorrar");
+        QString elegir = "Cancelar";
+        Conductor c([&](QWidget* v) {
+            if (auto* m = qobject_cast<QMessageBox*>(v))
+                for (QAbstractButton* b : m->buttons()) if (b->text() == elegir) { b->click(); return; }
+        });
+        QVERIFY(borrar->isEnabled());
+        borrar->click();
+        QCOMPARE(d.tabla()->rowCount(), 1);
+        elegir = "Borrar";
+        borrar->click();
+        QCOMPARE(d.tabla()->rowCount(), 0);
+        QVERIFY(stock_->cierresDeCaja().isEmpty() && !borrar->isEnabled());
+        QVERIFY(campo("editInicial")->text().isEmpty());
     }
 };
 

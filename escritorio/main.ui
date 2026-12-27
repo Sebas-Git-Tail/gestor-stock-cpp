@@ -181,6 +181,14 @@
     <string>Qué conviene pedirle a cada proveedor, según lo que se vende y lo que queda</string>
    </property>
   </action>
+  <action name="actionCaja">
+   <property name="text">
+    <string>Cierre de caja…</string>
+   </property>
+   <property name="toolTip">
+    <string>Cuánto efectivo tendría que haber, cuánto hay y la diferencia</string>
+   </property>
+  </action>
   <action name="actionPendientes">
    <property name="text">
     <string>Ventas pendientes de cobro…</string>

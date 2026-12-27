@@ -46,6 +46,7 @@ sealed class Pantalla {
     data object Sincronizacion : Pantalla()
     class Historial : Pantalla() { val estado = EstadoHistorial() }
     object Pendientes : Pantalla()
+    class Caja(ahora: String) : Pantalla() { val estado = EstadoCaja(ahora) }
     class Compras(semanas: Int) : Pantalla() { val estado = EstadoCompras(semanas) }
     class Reportes(verAvisos: Boolean) : Pantalla() { val estado = EstadoReportes(verAvisos) }
     data object Apps : Pantalla()
@@ -125,6 +126,7 @@ private fun Gestor(c: Controlador, oscuro: Boolean) {
             "compra" -> apilar(Pantalla.Operacion(false))
             "historial" -> apilar(Pantalla.Historial())
             "pendientes" -> apilar(Pantalla.Pendientes)
+            "caja" -> apilar(Pantalla.Caja(c.ahora()))
             "quecomprar" -> apilar(Pantalla.Compras(c.semanasPedido))
             "reportes" -> apilar(Pantalla.Reportes(false))
             "avisos" -> apilar(Pantalla.Reportes(true))
@@ -155,6 +157,7 @@ private fun Gestor(c: Controlador, oscuro: Boolean) {
                         Triple("Registrar una compra", "compra", Icons.Filled.AddShoppingCart),
                         Triple("Qué comprar", "quecomprar", Icons.Filled.ShoppingCart),
                         Triple("Pendientes de cobro", "pendientes", Icons.Filled.Payments),
+                        Triple("Cierre de caja", "caja", Icons.Filled.AccountBalanceWallet),
                         Triple("Historial de ventas y compras", "historial", Icons.AutoMirrored.Filled.ReceiptLong),
                         Triple("Reportes y avisos", "reportes", Icons.Filled.BarChart),
                         Triple("Exportar CSV", "exportar", Icons.Filled.TableView),
@@ -196,6 +199,7 @@ private fun Gestor(c: Controlador, oscuro: Boolean) {
                 Pantalla.Sincronizacion -> PantallaSincronizacion(c, alVolver = ::volver)
                 is Pantalla.Historial -> PantallaHistorial(c, p.estado, alVolver = ::volver)
                 Pantalla.Pendientes -> PantallaPendientes(c, alVolver = ::volver)
+                is Pantalla.Caja -> PantallaCaja(c, p.estado, alVolver = ::volver)
                 is Pantalla.Compras -> PantallaCompras(c, p.estado, alVolver = ::volver)
                 is Pantalla.Reportes -> PantallaReportes(c, p.estado, alVolver = ::volver,
                     alEditar = { id -> apilar(Pantalla.Editor(id)) })

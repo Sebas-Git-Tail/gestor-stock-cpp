@@ -120,6 +120,9 @@ class CruzadaGestorTest {
                 "${o.medioPago}|${o.cliente}|${f2(o.descuento)}|${f2(o.recargo)}|${o.fecha.take(10)}|$items" +
                 "|${if (o.pendiente) 1 else 0}|${o.cobrada}"
         }
+        for (x in s.cierresDeCaja())
+            l += "caja|${x.uuid}|${x.desde}|${x.fecha}|${f2(x.inicial)}|${f2(x.efectivo)}|${f2(x.salidas)}|${f2(x.contado)}|${f2(x.queda)}|" +
+                "${x.nota}|${f2(x.efectivoAhora)}|${f2(x.esperado)}|${textoDiferencia(x.diferencia)}"
         return l.sorted()
     }
 
@@ -513,6 +516,108 @@ class CruzadaGestorTest {
             assertEquals("$semanas semanas", List(a.length()) { a.getString(it) }, delCelular)
         }
         cel.cerrar()
+    }
+
+    // 2.17.0: con ventas, cobros y devoluciones al azar, los dos cuentan el mismo efectivo
+    @Test fun elEfectivoDaLoMismo() {
+        val azar = java.util.Random(2717)
+        val ruta = dir.root.resolve("caja.db").path
+        val s = stockEn(ruta)
+        val id = s.crear(prod("Avena", 100000)).id
+        val base = java.time.LocalDateTime.of(2026, 12, 1, 9, 0)
+        fun hora(n: Int) = base.plusMinutes(n * 37L).format(java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss"))
+        val sentencias = mutableListOf<String>()
+        val medios = listOf("Efectivo", "Efectivo", "efectivo", "Transferencia", "Débito", "")
+        for (n in 0 until 300) {
+            val pendiente = azar.nextInt(5) == 0
+            val r = s.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(id, 1 + azar.nextInt(3), "", azar.nextInt(900000) / 100.0)),
+                if (pendiente) DatosVenta(cliente = "Juana", pendiente = true) else DatosVenta(medioPago = medios[azar.nextInt(medios.size)]))
+            assertTrue(r.error, r.ok)
+            sentencias += "UPDATE operaciones SET fecha = '${hora(n)}' WHERE id = ${r.id}"
+            if (pendiente && azar.nextInt(3) != 0) {
+                assertTrue(s.cobrar(listOf(CobroVenta(r.id)), medios[azar.nextInt(5)], if (azar.nextBoolean()) 10.0 else 0.0, true).ok)
+                val cobrada = s.operaciones(5).first { it.cobrada.isNotEmpty() && it.id >= r.id }
+                sentencias += "UPDATE operaciones SET cobrada = '${hora(n + azar.nextInt(60))}' WHERE id = ${cobrada.id}"
+            } else if (azar.nextInt(6) == 0) {
+                assertTrue(s.anularOperacion(r.id).ok)
+                sentencias += "UPDATE operaciones SET anulada = '${hora(n + azar.nextInt(60))}' WHERE id = ${r.id}"
+            }
+        }
+        s.cerrar()
+        sqlCrudo(ruta, *sentencias.toTypedArray())
+        val cel = stockEn(ruta)
+        val pc = Pc(ruta, conServidor = false)
+        fun f2(x: Double) = String.format(Locale.ROOT, "%.2f", x)
+        var conDevoluciones = 0
+        repeat(60) {
+            val a = azar.nextInt(300)
+            val desde = hora(a)
+            val hasta = hora(a + azar.nextInt(80))
+            val m = cel.movimientoCaja(desde, hasta)
+            if (m.devoluciones > 0) conDevoluciones++
+            pc.mandar("caja $desde $hasta")
+            assertEquals("$desde $hasta", pc.esperar("CAJA"),
+                "${m.ventas}|${f2(m.cobrado)}|${m.devoluciones}|${f2(m.devuelto)}|${m.ventasSinMedio}|${f2(m.sinMedio)}")
+        }
+        assertTrue("$conDevoluciones", conDevoluciones > 10)
+        cel.cerrar()
+    }
+
+    @Test fun losCierresDeCajaViajan() {
+        val e = Escenario()
+        e.pc.crear(prod("Avena", 100, precios = listOf(Precio("", 100.0))))
+        e.emparejar()
+        fun cierre(contado: Double, nota: String) = JSONObject().put("desde", "2020-01-01T00:00:00").put("inicial", 1000.0).put("salidas", 50.25)
+            .put("contado", contado).put("queda", 500.0).put("nota", nota).toString()
+        assertTrue(e.cel.registrarOperacion(TipoOperacion.Venta, listOf(LineaOperacion(e.porNombre("Avena").id, 3, "", 100.1)),
+            DatosVenta(medioPago = "Efectivo")).ok)
+        e.pc.orden("cerrarcaja " + cierre(900.0, "Sin la venta del celular"))
+        assertTrue(e.cel.cerrarCaja(CierreCaja(desde = "2020-01-01T00:00:00", inicial = 1000.0, contado = 1300.3, queda = 200.0, nota = "Ñandú  & «co»")).ok)
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(2, e.cel.cierresDeCaja().size)
+        assertEquals("Justo", textoDiferencia(e.cel.cierresDeCaja().first { it.nota.startsWith("Ñandú & «co»") }.diferencia))
+        assertEquals(300.3, e.cel.cierresDeCaja().first { it.nota.startsWith("Sin") }.let { it.efectivoAhora - it.efectivo }, 0.001)
+        assertTrue(e.cel.borrarCierre(e.cel.cierresDeCaja().first { it.nota.startsWith("Sin") }.id).ok)
+        assertTrue(e.sincronizar().ok)
+        e.iguales()
+        assertEquals(1, e.pc.resumen().count { it.startsWith("caja|") })
+    }
+
+    // Uno de los dos no conocía los cierres cuando el otro ya los hacía, y se actualizó después
+    @Test fun losCierresLleganAlQueSeActualizaDespues() {
+        for (tarde in listOf("el celular", "la PC")) {
+            val rutaPc = dir.root.resolve("pc_caja_${tarde.takeLast(2)}.db").path
+            val rutaCel = dir.root.resolve("cel_caja_${tarde.takeLast(2)}.db").path
+            var pc = Pc(rutaPc)
+            var cel = stockEn(rutaCel)
+            pc.mandar("codigo")
+            val r = ClienteSinc(cel, PERFIL_GESTOR.copy(puerto = pc.puerto)).emparejar("127.0.0.1", pc.puerto, pc.esperar("CODIGO"))
+            assertTrue(r.mensaje, r.ok)
+            pc.esperar("SINCRONIZADO")
+            if (tarde == "la PC") assertTrue(cel.cerrarCaja(CierreCaja(contado = 700.0)).ok)
+            else pc.orden("cerrarcaja {\"contado\":700}")
+            fun sincronizar() {
+                val p = cel.pares().single()
+                cel.guardarPar(p.copy(host = "127.0.0.1", puerto = pc.puerto))
+                val s = ClienteSinc(cel, PERFIL_GESTOR.copy(puerto = pc.puerto)).sincronizar(p.dispositivo)
+                assertTrue("$tarde: ${s.mensaje}", s.ok)
+                pc.esperar("SINCRONIZADO")
+            }
+            sincronizar()
+            cel.cerrar()
+            pc.salir()
+            // Como lo deja una 2.16: la fila pasó, la sincronización quedó al día y no guardó nada
+            sqlCrudo(if (tarde == "la PC") rutaPc else rutaCel, "DROP TABLE cierres_caja")
+            pc = Pc(rutaPc)
+            cel = stockEn(rutaCel)
+            sincronizar()
+            assertEquals(tarde, 1, cel.cierresDeCaja().size)
+            assertEquals(tarde, pc.resumen(), resumen(cel))
+            assertTrue(tarde, pc.resumen().any { it.startsWith("caja|") })
+            cel.cerrar()
+            pc.salir()
+        }
     }
 
     // Uno de los dos recibió la venta pendiente con la 2.13 (sin entenderla) y se actualizó después

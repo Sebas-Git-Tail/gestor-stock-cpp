@@ -247,6 +247,20 @@ fun textoPedido(productos: List<Pair<String, Int>>): String {
     return if (renglones.isEmpty()) "" else "Hola, te paso el pedido:\n" + renglones.joinToString("\n")
 }
 
+// ------------------------------------------------------------------ cierre de caja
+
+/** "Sobran $ 500", "Faltan $ 1.200" o "Justo". */
+fun textoDiferencia(diferencia: Double): String =
+    if (diferencia == 0.0) "Justo" else (if (diferencia > 0) "Sobran " else "Faltan ") + formatearPrecio(abs(diferencia))
+
+/** Desde cuándo contar: el último cierre o, si no hay o pasó más de una semana, hoy desde las 0 (fechas ISO con hora). */
+fun inicioDeCaja(ultimoCierre: String, ahora: String): String {
+    val cierre = fechaIso(ultimoCierre.take(10))
+    val hoy = fechaIso(ahora.take(10))
+    if (cierre != null && hoy != null && java.time.temporal.ChronoUnit.DAYS.between(cierre, hoy) <= 7) return ultimoCierre
+    return ahora.take(10) + "T00:00:00"
+}
+
 // ------------------------------------------------------------------ exportar
 
 fun campoCsv(s: String): String {

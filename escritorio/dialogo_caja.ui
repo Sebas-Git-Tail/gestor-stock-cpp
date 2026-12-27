@@ -1,0 +1,340 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>DialogoCaja</class>
+ <widget class="QDialog" name="DialogoCaja">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1140</width>
+    <height>560</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Cierre de caja</string>
+  </property>
+  <property name="modal">
+   <bool>true</bool>
+  </property>
+  <layout class="QVBoxLayout" name="layoutPrincipal">
+   <item>
+    <layout class="QHBoxLayout" name="layoutColumnas" stretch="0,1">
+     <property name="spacing">
+      <number>18</number>
+     </property>
+     <item>
+      <widget class="QWidget" name="panelCuenta" native="true">
+       <property name="minimumSize">
+        <size>
+         <width>400</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>400</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <layout class="QVBoxLayout" name="layoutCuenta">
+        <property name="leftMargin">
+         <number>0</number>
+        </property>
+        <property name="topMargin">
+         <number>0</number>
+        </property>
+        <property name="rightMargin">
+         <number>0</number>
+        </property>
+        <property name="bottomMargin">
+         <number>0</number>
+        </property>
+        <item>
+         <layout class="QGridLayout" name="grillaCuenta" columnstretch="1,1">
+       <item row="0" column="0" colspan="2">
+        <widget class="QComboBox" name="comboDesde">
+         <property name="toolTip">
+          <string>Qué ventas se cuentan</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="labelInicial">
+         <property name="text">
+          <string>Había al empezar</string>
+         </property>
+         <property name="buddy">
+          <cstring>editInicial</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <widget class="QLineEdit" name="editInicial">
+         <property name="toolTip">
+          <string>El cambio con el que arrancó la caja. Si hay un cierre anterior, es lo que quedó</string>
+         </property>
+         <property name="maxLength">
+          <number>20</number>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="0">
+        <widget class="QLabel" name="labelCobradoTexto">
+         <property name="text">
+          <string>Se cobró en efectivo</string>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="1">
+        <widget class="QLabel" name="labelCobrado">
+         <property name="alignment">
+          <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="0">
+        <widget class="QLabel" name="labelDevueltoTexto">
+         <property name="text">
+          <string>Se devolvió</string>
+         </property>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <widget class="QLabel" name="labelDevuelto">
+         <property name="alignment">
+          <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="0">
+        <widget class="QLabel" name="labelSalidas">
+         <property name="text">
+          <string>Salió de la caja</string>
+         </property>
+         <property name="buddy">
+          <cstring>editSalidas</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="4" column="1">
+        <widget class="QLineEdit" name="editSalidas">
+         <property name="toolTip">
+          <string>Lo que sacaste en efectivo: un pago a un proveedor, un retiro…</string>
+         </property>
+         <property name="maxLength">
+          <number>20</number>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="0">
+        <widget class="QLabel" name="labelEsperadoTexto">
+         <property name="text">
+          <string>Tendría que haber</string>
+         </property>
+        </widget>
+       </item>
+       <item row="5" column="1">
+        <widget class="QLabel" name="labelEsperado">
+         <property name="alignment">
+          <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+         </property>
+        </widget>
+       </item>
+       <item row="6" column="0" colspan="2">
+        <widget class="QFrame" name="lineaCuenta">
+         <property name="frameShape">
+          <enum>QFrame::HLine</enum>
+         </property>
+        </widget>
+       </item>
+       <item row="7" column="0">
+        <widget class="QLabel" name="labelContado">
+         <property name="text">
+          <string>¿Cuánto hay?</string>
+         </property>
+         <property name="buddy">
+          <cstring>editContado</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="7" column="1">
+        <widget class="QLineEdit" name="editContado">
+         <property name="toolTip">
+          <string>Todo el efectivo que hay en la caja, con el cambio incluido</string>
+         </property>
+         <property name="maxLength">
+          <number>20</number>
+         </property>
+        </widget>
+       </item>
+       <item row="8" column="0" colspan="2">
+        <widget class="QLabel" name="labelDiferencia">
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+         <property name="alignment">
+          <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
+         </property>
+        </widget>
+       </item>
+       <item row="9" column="0">
+        <widget class="QLabel" name="labelQueda">
+         <property name="text">
+          <string>Queda en la caja</string>
+         </property>
+         <property name="buddy">
+          <cstring>editQueda</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="9" column="1">
+        <widget class="QLineEdit" name="editQueda">
+         <property name="toolTip">
+          <string>Lo que dejás para la próxima vez: con eso empieza el cierre siguiente</string>
+         </property>
+         <property name="maxLength">
+          <number>20</number>
+         </property>
+        </widget>
+       </item>
+       <item row="10" column="0">
+        <widget class="QLabel" name="labelNota">
+         <property name="text">
+          <string>Nota (opcional)</string>
+         </property>
+         <property name="buddy">
+          <cstring>editNota</cstring>
+         </property>
+        </widget>
+       </item>
+       <item row="10" column="1">
+        <widget class="QLineEdit" name="editNota"/>
+       </item>
+       <item row="11" column="0" colspan="2">
+        <widget class="QLabel" name="labelAviso">
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+         </layout>
+        </item>
+        <item>
+         <spacer name="espaciadorCuenta">
+          <property name="orientation">
+           <enum>Qt::Vertical</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>20</width>
+            <height>10</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+        <item>
+         <widget class="QPushButton" name="btnCerrarCaja">
+          <property name="text">
+           <string>Cerrar la caja</string>
+          </property>
+          <property name="toolTip">
+           <string>Anota este cierre. No cambia las ventas ni el stock</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+     <item>
+      <layout class="QVBoxLayout" name="layoutAnteriores">
+       <item>
+        <widget class="QLabel" name="labelAnteriores"/>
+       </item>
+       <item>
+        <widget class="QTableWidget" name="tablaCierres">
+         <property name="editTriggers">
+          <set>QAbstractItemView::NoEditTriggers</set>
+         </property>
+         <property name="alternatingRowColors">
+          <bool>true</bool>
+         </property>
+         <property name="selectionMode">
+          <enum>QAbstractItemView::SingleSelection</enum>
+         </property>
+         <property name="selectionBehavior">
+          <enum>QAbstractItemView::SelectRows</enum>
+         </property>
+         <column>
+          <property name="text">
+           <string>Cuándo</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Tenía que haber</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Había</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Diferencia</string>
+          </property>
+         </column>
+         <column>
+          <property name="text">
+           <string>Nota</string>
+          </property>
+         </column>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="labelDetalle">
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+         <property name="textInteractionFlags">
+          <set>Qt::TextSelectableByMouse</set>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="layoutPie">
+     <item>
+      <widget class="QPushButton" name="btnBorrar">
+       <property name="text">
+        <string>Borrar el cierre…</string>
+       </property>
+       <property name="toolTip">
+        <string>Borra el cierre elegido, por si te equivocaste. Las ventas no cambian</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QDialogButtonBox" name="buttonBox">
+       <property name="standardButtons">
+        <set>QDialogButtonBox::Close</set>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>buttonBox</sender>
+   <signal>rejected()</signal>
+   <receiver>DialogoCaja</receiver>
+   <slot>reject()</slot>
+  </connection>
+ </connections>
+</ui>

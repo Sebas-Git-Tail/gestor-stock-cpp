@@ -19,6 +19,7 @@ Built for a real health-food shop that sells the same product in several sizes a
 - **Warnings** for low stock, expired and soon-to-expire products.
 - **Reports**: sales, purchases and estimated profit by day, week, month, year or date range; best sellers.
 - **What to buy**: from weekly sales and what is left, it builds an order for each supplier, ready to send over WhatsApp.
+- **Cash count**: at closing time it tells how much cash there should be, you type how much there is, and the difference is kept.
 - **History** of every sale and purchase, with returns (an undo that keeps the record).
 - **Barcodes**: a USB scanner on the PC; the phone camera on Android.
 - **Excel import**, CSV export, copy/paste rows to and from spreadsheets, daily automatic backups.
@@ -66,6 +67,7 @@ La hice para una dietética real, que vende el mismo producto en varios tamaños
 - **Avisos** de stock bajo, vencidos y por vencer.
 - **Reportes**: ventas, compras y ganancia estimada por día, semana, mes, año o entre fechas; lo más vendido.
 - **Qué comprar**: según lo que se vende por semana y lo que queda, arma el pedido de cada proveedor listo para mandar por WhatsApp.
+- **Cierre de caja**: dice cuánto efectivo tendría que haber, escribís cuánto hay y queda anotada la diferencia.
 - **Ventas pendientes de cobro**: el cliente se lleva los productos y paga después. Baja el stock en el momento y suma en los reportes el día que se cobra.
 - **Historial** de cada venta y compra, con devoluciones (se anulan sin borrar el registro).
 - **Códigos de barras**: lector USB en la PC y cámara en el celular.

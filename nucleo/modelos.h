@@ -244,6 +244,33 @@ struct Reporte {
     QList<ProductoVendido> masVendidos;           // los 10 con más unidades
 };
 
+// Lo cobrado en efectivo en un período (2.17.0, ver Stock::movimientoCaja)
+struct MovimientoCaja {
+    int ventas = 0;                  // cobradas en efectivo, en el momento en que se cobraron
+    double cobrado = 0;
+    int devoluciones = 0;            // de antes del período, anuladas en él: esa plata salió de la caja
+    double devuelto = 0;
+    int ventasSinMedio = 0;          // sin medio de pago: no se sabe si entraron en la caja, no se cuentan
+    double sinMedio = 0;
+    double efectivo() const { return std::round((cobrado - devuelto) * 100.0) / 100.0 + 0.0; }
+};
+
+// Un cierre de caja: lo que tendría que haber, lo que había y con cuánto se sigue. No cambia más; se puede borrar.
+struct CierreCaja {
+    qint64 id = 0;
+    QString uuid;
+    QString desde, fecha;            // cuenta lo cobrado después de «desde» y hasta «fecha» (cuándo se cerró)
+    double inicial = 0;              // lo que había al empezar (el cambio)
+    double efectivo = 0;             // lo cobrado menos lo devuelto, al cerrar
+    double salidas = 0;              // lo que se sacó: pagos a proveedores, retiros
+    double contado = 0;
+    double queda = 0;                // lo que se deja: es el «inicial» del próximo
+    QString nota;
+    double efectivoAhora = 0;        // la misma cuenta hecha ahora: cambia si después llegaron ventas del otro equipo
+    double esperado() const { return std::round((inicial + efectivo - salidas) * 100.0) / 100.0 + 0.0; }
+    double diferencia() const { return std::round((contado - esperado()) * 100.0) / 100.0 + 0.0; }   // + sobra, − falta
+};
+
 // Un producto que conviene pedir (2.16.0, ver Stock::queComprar)
 struct ProductoAPedir {
     qint64 productoId = 0;

@@ -188,6 +188,17 @@ private slots:
         QCOMPARE(textoPedido({{"Sal", 0}}), QString());
         QCOMPARE(textoPedido({}), QString());
     }
+
+    void laDiferenciaYElInicioDeCaja()
+    {
+        QCOMPARE(textoDiferencia(0), QString("Justo"));
+        QCOMPARE(textoDiferencia(500), QString("Sobran $ 500"));
+        QCOMPARE(textoDiferencia(-1200.5), QString("Faltan $ 1.200,50"));
+        QCOMPARE(inicioDeCaja("", "2026-12-27T20:40:00"), QString("2026-12-27T00:00:00"));
+        QCOMPARE(inicioDeCaja("2026-12-27T13:05:10", "2026-12-27T20:40:00"), QString("2026-12-27T13:05:10"));
+        QCOMPARE(inicioDeCaja("2026-12-20T20:00:00", "2026-12-27T20:40:00"), QString("2026-12-20T20:00:00"));
+        QCOMPARE(inicioDeCaja("2026-12-19T23:00:00", "2026-12-27T20:40:00"), QString("2026-12-27T00:00:00"));   // más de una semana
+    }
 };
 
 QTEST_MAIN(TstUtil)

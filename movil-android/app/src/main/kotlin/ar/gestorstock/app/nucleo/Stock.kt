@@ -68,6 +68,12 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                 COLUMNAS_SINC + ")",
             "CREATE INDEX IF NOT EXISTS idx_ajustes_producto ON ajustes_stock(producto_uuid)",
             "CREATE INDEX IF NOT EXISTS idx_ajustes_cambio ON ajustes_stock(cambio)",
+            // Cierres de caja (2.17.0). Las versiones anteriores no conocen esta tabla y la dejan como está
+            "CREATE TABLE IF NOT EXISTS cierres_caja ( id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL UNIQUE," +
+                " desde TEXT NOT NULL DEFAULT '', fecha TEXT NOT NULL DEFAULT '', inicial REAL NOT NULL DEFAULT 0," +
+                " efectivo REAL NOT NULL DEFAULT 0, salidas REAL NOT NULL DEFAULT 0, contado REAL NOT NULL DEFAULT 0," +
+                " queda REAL NOT NULL DEFAULT 0, nota TEXT NOT NULL DEFAULT ''," + COLUMNAS_SINC + ", borrado INTEGER NOT NULL DEFAULT 0)",
+            "CREATE INDEX IF NOT EXISTS idx_cierres_cambio ON cierres_caja(cambio)",
             "CREATE TABLE IF NOT EXISTS pares ( dispositivo TEXT PRIMARY KEY, nombre TEXT NOT NULL DEFAULT ''," +
                 " secreto TEXT NOT NULL, host TEXT NOT NULL DEFAULT '', puerto INTEGER NOT NULL DEFAULT 0," +
                 " enviado INTEGER NOT NULL DEFAULT 0, recibido INTEGER NOT NULL DEFAULT 0, ultima_sinc TEXT NOT NULL DEFAULT '')",
@@ -110,6 +116,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             "SELECT id, uuid, codigo, nombre, categoria, cantidad, stock_minimo, proveedor, vencimiento, medida_bolsa, notas FROM productos "
         private const val SELECT_COLUMNA = "SELECT id, uuid, clave, nombre, tipo, orden, visible FROM columnas "
 
+        private const val PREFIJO_PIDE = "pide-"           // no es un cierre: ver pedirCierresDeCaja
         private const val DIAS_VENTAS_PEDIDO = 56          // qué comprar: se miran las ventas de las últimas 8 semanas
         private const val DIAS_MINIMOS_PEDIDO = 14         // con menos días, una venta suelta parecería un montón
         private fun ahora() = System.currentTimeMillis()
@@ -176,6 +183,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             b.ejecutar("PRAGMA foreign_keys = ON")
             val version = b.valorEntero("PRAGMA user_version") ?: 0
             if (version > VERSION_ESQUEMA) throw ErrorBD("La base es de una versión más nueva del programa. Actualizá Gestor de Stock.")
+            val sinCierres = !existeTabla("cierres_caja")
             if (existeTabla("productos") && version < 4) {          // base de la 2.1.0 o anterior
                 if (ruta != ":memory:") {
                     // Por las dudas: copia de la base tal como estaba, antes de rehacerla
@@ -199,6 +207,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             if ((b.valorEntero("SELECT COUNT(*) FROM columnas") ?: 0) == 0L) b.transaccion { crearColumnasBase() }
             asegurarColumnaGanancia()
             asegurarColumnasOperaciones()
+            if (sinCierres) pedirCierresDeCaja()
             abierta = true
         } catch (e: Exception) {
             errorApertura = e.message ?: e.toString()
@@ -344,6 +353,13 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                 for (id in ids) db.ejecutar("UPDATE operaciones SET cambio = ? WHERE id = ?", siguienteCambio(), id)
             }
         }
+    }
+
+    // 2.17.0: si la PC se actualizó antes, sus cierres de caja ya pudieron pasar por acá sin que se guardaran. Esta fila
+    // (que no es un cierre: va marcada como borrada) se los pide, y contesta con todos en la misma sincronización
+    private fun pedirCierresDeCaja() {
+        if ((db.valorEntero("SELECT COUNT(*) FROM pares") ?: 0) == 0L) return
+        db.transaccion { marcar("cierres_caja", db.insertar("INSERT INTO cierres_caja (uuid, borrado) VALUES (?, 1)", PREFIJO_PIDE + dispositivo)) }
     }
 
     private fun config(clave: String, porDefecto: String = ""): String =
@@ -1207,6 +1223,81 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         lista
     } catch (_: Exception) { emptyList() }
 
+    // ====================================================================== cierre de caja
+
+    private class CobroCaja(val cuando: String, val anulada: String, val efectivo: Boolean, val sinMedio: Boolean, val total: Double)
+
+    // Una pendiente entra en la caja cuando se cobra. Las que se reemplazaron al cobrarlas nunca se cobraron: no están
+    private fun cobrosDeCaja(): List<CobroCaja> {
+        val lista = mutableListOf<CobroCaja>()
+        db.consultar("SELECT CASE WHEN pendiente = 1 THEN cobrada ELSE fecha END, anulada, medio_pago, total FROM operaciones " +
+            "WHERE tipo = 'venta' AND (pendiente = 0 OR cobrada != '') ORDER BY fecha, uuid") { q ->
+            val medio = normalizarBusqueda(q.texto(2).simplificado())
+            lista += CobroCaja(q.texto(0), q.texto(1), medio == "efectivo", medio.isEmpty(), q.real(3))
+        }
+        return lista
+    }
+
+    // La plata entra al cobrar y sale si después se anula (en el período en que se devolvió). Igual que sumarCaja de la PC
+    private fun sumarCaja(cobros: List<CobroCaja>, desde: String, hasta: String): MovimientoCaja {
+        var ventas = 0
+        var cobrado = 0.0
+        var devoluciones = 0
+        var devuelto = 0.0
+        var ventasSinMedio = 0
+        var sinMedio = 0.0
+        for (c in cobros) {
+            val entro = c.cuando > desde && c.cuando <= hasta
+            val salio = c.anulada.isNotEmpty() && c.anulada > desde && c.anulada <= hasta
+            if (entro == salio) continue
+            if (c.efectivo && entro) { ventas++; cobrado += c.total }
+            else if (c.efectivo && c.cuando <= desde) { devoluciones++; devuelto += c.total }
+            else if (c.sinMedio && entro && c.anulada.isEmpty()) { ventasSinMedio++; sinMedio += c.total }
+        }
+        return MovimientoCaja(ventas, aCentavos(cobrado), devoluciones, aCentavos(devuelto), ventasSinMedio, aCentavos(sinMedio))
+    }
+
+    /** Lo cobrado en efectivo después de [desde] y hasta [hasta] (como las ventas: «2026-12-27T20:40:00»). */
+    fun movimientoCaja(desde: String, hasta: String): MovimientoCaja =
+        try { sumarCaja(cobrosDeCaja(), desde, hasta) } catch (_: Exception) { MovimientoCaja() }
+
+    /** De [c] se usan desde, fecha (vacía = ahora), inicial, salidas, contado, queda y nota; el efectivo se calcula acá. */
+    fun cerrarCaja(c: CierreCaja): Resultado {
+        if (listOf(c.inicial, c.salidas, c.contado, c.queda).any { !(it >= 0) }) return Resultado(false, "La plata no puede ser un número negativo.")
+        if (aCentavos(c.queda) > aCentavos(c.contado)) return Resultado(false, "No puede quedar más plata de la que hay en la caja.")
+        return intentar(0) {
+            db.transaccion {
+                val fecha = c.fecha.ifEmpty { fechaAhora() }
+                val efectivo = sumarCaja(cobrosDeCaja(), c.desde, fecha).efectivo
+                val id = db.insertar("INSERT INTO cierres_caja (uuid, desde, fecha, inicial, efectivo, salidas, contado, queda, nota) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", uuidNuevo(), c.desde, fecha, aCentavos(c.inicial), efectivo, aCentavos(c.salidas),
+                    aCentavos(c.contado), aCentavos(c.queda), c.nota.simplificado())
+                marcar("cierres_caja", id)
+                Resultado(true, id = id)
+            }
+        }
+    }
+
+    /** Del más nuevo al más viejo. */
+    fun cierresDeCaja(limite: Int = 100): List<CierreCaja> = try {
+        val lista = mutableListOf<CierreCaja>()
+        db.consultar("SELECT id, uuid, desde, fecha, inicial, efectivo, salidas, contado, queda, nota FROM cierres_caja " +
+            "WHERE borrado = 0 ORDER BY fecha DESC, uuid LIMIT ?", limite) { q ->
+            lista += CierreCaja(q.entero(0), q.texto(1), q.texto(2), q.texto(3), q.real(4), q.real(5), q.real(6), q.real(7), q.real(8), q.texto(9))
+        }
+        val cobros = if (lista.isEmpty()) emptyList() else cobrosDeCaja()
+        lista.map { it.copy(efectivoAhora = sumarCaja(cobros, it.desde, it.fecha).efectivo) }
+    } catch (_: Exception) { emptyList() }
+
+    fun borrarCierre(id: Long): Resultado = intentar(id) {
+        db.transaccion {
+            db.valorEntero("SELECT id FROM cierres_caja WHERE id = ? AND borrado = 0", id) ?: throw Rechazo("Ese cierre ya no existe.")
+            db.ejecutar("UPDATE cierres_caja SET borrado = 1 WHERE id = ?", id)
+            marcar("cierres_caja", id)
+            Resultado(true, id = id)
+        }
+    }
+
     // ====================================================================== copias de seguridad
 
     fun backup(destino: String): Resultado = intentar(0) {
@@ -1315,6 +1406,18 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         return j
     }
 
+    private fun jsonCierre(id: Long): JSONObject {
+        var o = JSONObject()
+        db.consultar("SELECT uuid, modificado, autor, borrado, desde, fecha, inicial, efectivo, salidas, contado, queda, nota " +
+            "FROM cierres_caja WHERE id = ?", id) { q ->
+            o = JSONObject().put("t", "caja").put("u", q.texto(0)).put("mod", q.entero(1)).put("aut", q.texto(2)).put("del", q.entero(3).toInt())
+            if (q.entero(3) == 0L)
+                o.put("ds", q.texto(4)).put("f", q.texto(5)).put("ini", q.real(6)).put("ef", q.real(7)).put("sal", q.real(8))
+                    .put("con", q.real(9)).put("q", q.real(10)).put("nt", q.texto(11))
+        }
+        return o
+    }
+
     override fun cambiosDesde(desde: Long): JSONArray {
         val filas = JSONArray()
         try {
@@ -1327,6 +1430,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             for (id in ids("productos")) filas.put(jsonProducto(id))
             for (id in ids("ajustes_stock")) filas.put(jsonAjuste(id))
             for (id in ids("operaciones")) filas.put(jsonOperacion(id))
+            for (id in ids("cierres_caja")) filas.put(jsonCierre(id))
         } catch (_: Exception) {
         }
         return filas
@@ -1340,6 +1444,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                     ?: db.valorEntero("SELECT id FROM productos WHERE uuid = ?", u)?.let { jsonProducto(it) }
                     ?: db.valorEntero("SELECT id FROM ajustes_stock WHERE uuid = ?", u)?.let { jsonAjuste(it) }
                     ?: db.valorEntero("SELECT id FROM operaciones WHERE uuid = ?", u)?.let { jsonOperacion(it) }
+                    ?: db.valorEntero("SELECT id FROM cierres_caja WHERE uuid = ?", u)?.let { jsonCierre(it) }
                 if (fila != null) filas.put(fila)
             }
         } catch (_: Exception) {
@@ -1354,7 +1459,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             db.transaccion {
                 val tocados = LinkedHashSet<String>()       // productos cuya cantidad hay que volver a calcular
                 // Primero las columnas (los productos las nombran por uuid), después productos, ajustes y ventas/compras
-                for (tipoFila in listOf("col", "prod", "aj", "op")) {
+                for (tipoFila in listOf("col", "prod", "aj", "op", "caja")) {
                     for (i in 0 until filas.length()) {
                         val o = filas.opt(i) as? JSONObject ?: JSONObject()
                         if (o.txt("t") != tipoFila) continue
@@ -1378,6 +1483,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
                                 }
                                 r.aceptadas += uuid
                             }
+                            "caja" -> aplicarCierre(o, uuid, mod, aut, del, r)
                             else -> aplicarOperacion(o, uuid, mod, aut, r, tocados)
                         }
                     }
@@ -1487,6 +1593,32 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         }
         tocados += uuid
         r.aplicadas++
+    }
+
+    private fun aplicarCierre(o: JSONObject, uuid: String, mod: Long, aut: String, del: Int, r: ResultadoAplicar) {
+        val pide = uuid.startsWith(PREFIJO_PIDE)
+        val fecha = o.txt("f")
+        if (del == 0 && (pide || fecha.isEmpty())) { r.ignoradas++; return }
+        var local: Triple<Long, Long, String>? = null
+        db.consultar("SELECT id, modificado, autor FROM cierres_caja WHERE uuid = ?", uuid) { if (local == null) local = Triple(it.entero(0), it.entero(1), it.texto(2)) }
+        val l = local
+        if (l != null) {
+            if (!ganaRemota(mod, aut, l.second, l.third)) {
+                if (mod != l.second || aut != l.third) r.ganadorasLocales += uuid
+                return
+            }
+            // Un cierre no cambia: lo único que puede llegar es que se borró
+            db.ejecutar("UPDATE cierres_caja SET borrado = ?, modificado = ?, autor = ?, cambio = ? WHERE id = ?", del, mod, aut, siguienteCambio(), l.first)
+        } else {
+            db.ejecutar("INSERT INTO cierres_caja (uuid, desde, fecha, inicial, efectivo, salidas, contado, queda, nota, " +
+                "borrado, modificado, autor, cambio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", uuid, o.txt("ds"), fecha,
+                aCentavos(o.real("ini")), aCentavos(o.real("ef")), aCentavos(o.real("sal")), aCentavos(o.real("con")), aCentavos(o.real("q")),
+                o.txt("nt"), del, mod, aut, siguienteCambio())
+        }
+        r.aceptadas += uuid
+        // El otro se acaba de actualizar: van todos los de acá
+        if (pide) db.consultar("SELECT uuid FROM cierres_caja WHERE uuid NOT LIKE 'pide-%' ORDER BY id") { r.ganadorasLocales += it.texto(0) }
+        else r.aplicadas++
     }
 
     private fun aplicarOperacion(o: JSONObject, uuid: String, mod: Long, aut: String, r: ResultadoAplicar, tocados: MutableSet<String>) {

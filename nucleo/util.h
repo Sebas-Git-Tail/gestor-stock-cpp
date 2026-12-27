@@ -50,6 +50,11 @@ QString textoRitmo(int vendidas, int dias);                 // "3 por semana", "
 // El pedido para pegar en WhatsApp, con cada producto y cuántos (los que tienen 0 no van). Vacío si no queda ninguno
 QString textoPedido(const QList<QPair<QString, int>>& productos);
 
+// ---- cierre de caja
+QString textoDiferencia(double diferencia);                 // "Sobran $ 500", "Faltan $ 1.200", "Justo"
+// Desde cuándo contar: el último cierre o, si no hay o pasó más de una semana, hoy desde las 0 (fechas ISO con hora)
+QString inicioDeCaja(const QString& ultimoCierre, const QString& ahora);
+
 // ---- exportar (la PC y el celular)
 QString campoCsv(const QString& s);                         // entre comillas si tiene ; " o un salto de línea
 // La lista en CSV para Excel/LibreOffice: separado con «;», en UTF-8 con BOM (para que respete las tildes),

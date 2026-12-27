@@ -107,6 +107,12 @@ public:
     static constexpr int DIAS_VENTAS_PEDIDO = 56;                      // se miran las ventas de las últimas 8 semanas
     static constexpr int DIAS_MINIMOS_PEDIDO = 14;                     // con menos días, una venta suelta parecería un montón
     QList<ProductoAPedir> queComprar(int semanas, const QDate& hoy = QDate::currentDate()) const;
+    // ---- cierre de caja (2.17.0). Las fechas, como en las ventas: «2026-12-27T20:40:00»
+    MovimientoCaja movimientoCaja(const QString& desde, const QString& hasta) const;   // después de «desde» y hasta «hasta»
+    // De «c» se usan desde, fecha (vacía = ahora), inicial, salidas, contado, queda y nota; el efectivo lo calcula acá
+    Resultado cerrarCaja(const CierreCaja& c);
+    QList<CierreCaja> cierresDeCaja(int limite = 100) const;           // del más nuevo al más viejo
+    Resultado borrarCierre(qint64 id);
     double costoPromedio(qint64 productoId) const;                     // de las compras con costo; 0 si no hay
 
     // ---- importación desde Excel
@@ -139,6 +145,7 @@ private:
     void migrarDesdeEsquema3();                                   // 2.1.0 -> 2.2.0: uuid, marcas de cambio, columnas, movimientos
     void crearColumnasBase();
     void asegurarColumnaGanancia();
+    void pedirCierresDeCaja();                                    // 2.17.0: los que el otro equipo mandó antes de actualizar este
     void asegurarColumnasOperaciones();                           // 2.10.0: anulada, medio de pago, cliente y descuento
     bool existeTabla(const QString& nombre) const;
     QString config(const QString& clave, const QString& porDefecto = QString()) const;
@@ -156,6 +163,7 @@ private:
     QJsonObject jsonColumna(qint64 id) const;
     QJsonObject jsonAjuste(qint64 id) const;
     QJsonObject jsonOperacion(qint64 id) const;
+    QJsonObject jsonCierre(qint64 id) const;
     QHash<QString, qint64> indiceExistentes() const;
     static QString claveProducto(const QString& nombre, const QString& categoria);
     QStringList distintos(const QString& columna) const;

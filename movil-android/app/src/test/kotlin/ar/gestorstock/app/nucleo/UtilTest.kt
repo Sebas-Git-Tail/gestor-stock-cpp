@@ -178,6 +178,16 @@ class UtilTest {
         assertEquals("", textoPedido(emptyList()))
     }
 
+    @Test fun laDiferenciaYElInicioDeCaja() {
+        assertEquals("Justo", textoDiferencia(0.0))
+        assertEquals("Sobran $ 500", textoDiferencia(500.0))
+        assertEquals("Faltan $ 1.200,50", textoDiferencia(-1200.5))
+        assertEquals("2026-12-27T00:00:00", inicioDeCaja("", "2026-12-27T20:40:00"))
+        assertEquals("2026-12-27T13:05:10", inicioDeCaja("2026-12-27T13:05:10", "2026-12-27T20:40:00"))
+        assertEquals("2026-12-20T20:00:00", inicioDeCaja("2026-12-20T20:00:00", "2026-12-27T20:40:00"))
+        assertEquals("2026-12-27T00:00:00", inicioDeCaja("2026-12-19T23:00:00", "2026-12-27T20:40:00"))
+    }
+
     @Test fun redondeaComoStdRound() {
         assertEquals(2.0, redondearComoC(1.5), 0.0)
         assertEquals(3.0, redondearComoC(2.5), 0.0)

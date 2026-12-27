@@ -63,6 +63,9 @@ inline qint64 ahora() { return QDateTime::currentMSecsSinceEpoch(); }
 inline QString uuidNuevo() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 inline double aCentavos(double x) { return std::round(x * 100.0) / 100.0; }
 
+// Una fila de cierres_caja que no es un cierre: «pide-<dispositivo>» (ver Stock::pedirCierresDeCaja)
+inline constexpr const char* PREFIJO_PIDE = "pide-";
+
 // ¿Gana la versión remota? La más nueva; si son del mismo milisegundo, decide el autor (igual en los dos lados)
 inline bool ganaRemota(qint64 modRemoto, const QString& autorRemoto, qint64 modLocal, const QString& autorLocal)
 {
