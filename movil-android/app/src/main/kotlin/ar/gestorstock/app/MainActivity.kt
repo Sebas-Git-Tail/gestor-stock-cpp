@@ -48,6 +48,7 @@ sealed class Pantalla {
     object Pendientes : Pantalla()
     class Caja(ahora: String) : Pantalla() { val estado = EstadoCaja(ahora) }
     class Precios(redondeo: Int) : Pantalla() { val estado = EstadoPrecios(redondeo) }
+    class Rescate(ganancia: Double) : Pantalla() { val estado = EstadoRescate(ganancia) }
     class Compras(semanas: Int) : Pantalla() { val estado = EstadoCompras(semanas) }
     class Reportes(verAvisos: Boolean) : Pantalla() { val estado = EstadoReportes(verAvisos) }
     data object Apps : Pantalla()
@@ -129,6 +130,7 @@ private fun Gestor(c: Controlador, oscuro: Boolean) {
             "pendientes" -> apilar(Pantalla.Pendientes)
             "caja" -> apilar(Pantalla.Caja(c.ahora()))
             "precios" -> apilar(Pantalla.Precios(c.redondeoPrecios))
+            "rescate" -> apilar(Pantalla.Rescate(c.gananciaHabitual()))
             "quecomprar" -> apilar(Pantalla.Compras(c.semanasPedido))
             "reportes" -> apilar(Pantalla.Reportes(false))
             "avisos" -> apilar(Pantalla.Reportes(true))
@@ -161,6 +163,7 @@ private fun Gestor(c: Controlador, oscuro: Boolean) {
                         Triple("Pendientes de cobro", "pendientes", Icons.Filled.Payments),
                         Triple("Cierre de caja", "caja", Icons.Filled.AccountBalanceWallet),
                         Triple("Cambiar precios", "precios", Icons.Filled.Sell),
+                        Triple("Rescatar lo que vence", "rescate", Icons.Filled.EventBusy),
                         Triple("Historial de ventas y compras", "historial", Icons.AutoMirrored.Filled.ReceiptLong),
                         Triple("Reportes y avisos", "reportes", Icons.Filled.BarChart),
                         Triple("Exportar CSV", "exportar", Icons.Filled.TableView),
@@ -204,9 +207,10 @@ private fun Gestor(c: Controlador, oscuro: Boolean) {
                 Pantalla.Pendientes -> PantallaPendientes(c, alVolver = ::volver)
                 is Pantalla.Caja -> PantallaCaja(c, p.estado, alVolver = ::volver)
                 is Pantalla.Precios -> PantallaPrecios(c, p.estado, alVolver = ::volver)
+                is Pantalla.Rescate -> PantallaRescate(c, p.estado, alVolver = ::volver, alEditar = { id -> apilar(Pantalla.Editor(id)) })
                 is Pantalla.Compras -> PantallaCompras(c, p.estado, alVolver = ::volver)
                 is Pantalla.Reportes -> PantallaReportes(c, p.estado, alVolver = ::volver,
-                    alEditar = { id -> apilar(Pantalla.Editor(id)) })
+                    alEditar = { id -> apilar(Pantalla.Editor(id)) }, alRescatar = { apilar(Pantalla.Rescate(c.gananciaHabitual())) })
                 Pantalla.Apps -> Pagina("Apps y actualizaciones", ::volver) {
                     Box(Modifier.weight(1f)) { PaginaApps(apps, "Gestor de Stock") }
                 }

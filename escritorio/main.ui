@@ -197,6 +197,14 @@
     <string>Subir o bajar un porcentaje los precios de un proveedor o una categoría</string>
    </property>
   </action>
+  <action name="actionRescate">
+   <property name="text">
+    <string>Rescatar lo que vence…</string>
+   </property>
+   <property name="toolTip">
+    <string>Cuánta plata hay en juego en lo que está por vencer y a cuánto ofrecerlo</string>
+   </property>
+  </action>
   <action name="actionPendientes">
    <property name="text">
     <string>Ventas pendientes de cobro…</string>

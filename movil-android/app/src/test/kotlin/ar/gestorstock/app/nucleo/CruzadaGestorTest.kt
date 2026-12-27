@@ -518,6 +518,58 @@ class CruzadaGestorTest {
         cel.cerrar()
     }
 
+    // 2.19.0: con vencimientos, costos y ventas al azar, los dos ven lo mismo en juego y sugieren la misma oferta
+    @Test fun loQueVenceDaLoMismo() {
+        val azar = java.util.Random(2719)
+        val hoy = java.time.LocalDate.of(2026, 12, 27)
+        val ruta = dir.root.resolve("vence.db").path
+        val s = stockEn(ruta)
+        for (i in 0 until 160) {
+            val precio = if (azar.nextInt(12) == 0) 0.0 else if (azar.nextInt(4) == 0) azar.nextInt(900000) / 100.0 else 100.0 * (1 + azar.nextInt(90))
+            assertTrue(s.crear(prod("Producto ${"áÁeñz"[i % 5]} $i", azar.nextInt(14), precios = listOfNotNull(Precio(if (i % 3 == 0) "500 g" else "", precio), if (i % 2 == 0) Precio("1 kg", 9999.0) else null))
+                .copy(vencimiento = if (azar.nextInt(8) == 0) "" else hoy.plusDays(azar.nextInt(110) - 10L).toString(),
+                    extra = if (azar.nextInt(4) == 0) mapOf(UUID_COLUMNA_GANANCIA to listOf("0", "30", "45.5", "3")[azar.nextInt(4)]) else emptyMap())).ok)
+        }
+        val fechas = mutableListOf<String>()
+        for (n in 60 downTo 0) repeat(azar.nextInt(9)) {
+            val p = s.listar().let { it[azar.nextInt(it.size)] }
+            val venta = p.cantidad > 0 && azar.nextInt(5) != 0
+            val r = s.registrarOperacion(if (venta) TipoOperacion.Venta else TipoOperacion.Compra, listOf(LineaOperacion(p.id,
+                if (venta) 1 + azar.nextInt(minOf(p.cantidad, 4)) else 1 + azar.nextInt(6), "", if (azar.nextBoolean()) p.precios.first().precio * (5 + azar.nextInt(4)) / 10 else 0.0)))
+            assertTrue(r.error, r.ok)
+            fechas += "UPDATE operaciones SET fecha = '${hoy.minusDays(n.toLong())}T10:00:00' WHERE id = ${r.id}"
+        }
+        s.cerrar()
+        sqlCrudo(ruta, *fechas.toTypedArray(), "UPDATE ajustes_stock SET fecha = '${hoy.minusDays(70)}T09:00:00'")
+        val cel = stockEn(ruta)
+        val pc = Pc(ruta, conServidor = false)
+        val vistos = HashSet<String>()
+        for (ganancia in listOf(0.0, 30.0, 12.5)) {
+            assertTrue(cel.fijarGananciaHabitual(ganancia).ok)                 // la PC lee la que guardó el celular
+            assertEquals(ganancia, cel.gananciaHabitual(), 0.0)
+            for (dias in listOf(15, 30, 90)) {
+                pc.mandar("porvencer $dias $hoy")
+                val a = JSONArray(pc.esperar("PORVENCER"))
+                val lista = cel.porVencer(dias, hoy)
+                val delCelular = listOf(textoRescate(lista)) + lista.map {
+                    listOf(it.nombre, it.presentacion, textoVence(it), it.quedan, it.sobran, formatearPrecio(it.enJuego),
+                        String.format(java.util.Locale.US, "%.2f", it.costo), textoCosto(it), textoOferta(it)).joinToString("|")
+                }
+                assertTrue("$dias: ${lista.size}", lista.size > 15)
+                assertEquals("$dias días, $ganancia %", List(a.length()) { a.getString(it) }, delCelular)
+                assertTrue(lista.all { it.oferta == 0.0 || (it.oferta >= it.costo && it.oferta < it.precio) })
+                vistos += lista.map { textoOferta(it).substringBefore(" (").substringBefore("$") + it.costoEstimado }
+            }
+        }
+        // Con el sorteo aparecieron todos los casos: con oferta (y con el costo estimado), vencido, a tiempo, sin precio, sin costo y sin lugar
+        for (caso in listOf("false", "true", "Ya venciófalse", "Se vende a tiempofalse", "No tiene preciofalse", "Falta saber el costofalse", "No se puede bajar sin perderfalse"))
+            assertTrue("$caso en $vistos", caso in vistos)
+        pc.mandar("ganancia 45.5")
+        pc.esperar("OK")
+        assertEquals(45.5, cel.gananciaHabitual(), 0.0)
+        cel.cerrar()
+    }
+
     // 2.17.0: con ventas, cobros y devoluciones al azar, los dos cuentan el mismo efectivo
     @Test fun elEfectivoDaLoMismo() {
         val azar = java.util.Random(2717)

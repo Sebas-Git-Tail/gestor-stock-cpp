@@ -48,6 +48,12 @@
       <layout class="QVBoxLayout" name="layoutAvisos">
        <item><widget class="QLabel" name="labelAvisos"><property name="wordWrap"><bool>true</bool></property></widget></item>
        <item><widget class="QTableWidget" name="tablaAvisos"/></item>
+       <item>
+        <layout class="QHBoxLayout" name="layoutRescatar">
+         <item><widget class="QPushButton" name="btnRescatar"><property name="toolTip"><string>Cuánta plata hay en juego en lo que está por vencer y a cuánto ofrecerlo</string></property><property name="text"><string>Rescatar lo que vence…</string></property></widget></item>
+         <item><spacer name="espaciadorRescatar"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
+        </layout>
+       </item>
       </layout>
      </widget>
     </widget>

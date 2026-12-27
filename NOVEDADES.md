@@ -3,6 +3,18 @@
 Lo que cambió en cada versión (la PC y el celular). La app lo muestra la primera vez que se abre una versión
 nueva y siempre desde «Novedades» en el menú. Los cambios marcados [Sebastián] solo aparecen en sus equipos.
 
+## 2.19.0 (27/12/2026)
+- Nuevo: «Rescatar lo que vence» (en la PC y en el celular, en el menú y en los avisos). Muestra lo que está por vencer,
+  cuántos quedarían sin vender al ritmo de ahora y cuánta plata hay en juego.
+- A cada uno le sugiere un precio de oferta: cuanto menos falta para que venza, más baja, pero nunca menos de lo que costó.
+- Para eso hay que saber el costo. Si no lo cargaste, escribí ahí mismo cuánto le sumás en general (por ejemplo, 30 %) y lo
+  calcula aproximado. Se escribe una sola vez en cada equipo.
+- No cambia ningún precio. Para hacer la oferta, corregí el precio al cargar la venta.
+- Solo aparecen los productos que tienen cargado el vencimiento.
+- La PC y el celular se pueden actualizar por separado.
+- [Sebastián] Sin cambios en el esquema ni en la sincronización. El porcentaje queda en `config` (`ganancia_habitual`), solo
+  en ese equipo. En las pruebas de GitHub ahora se instala `noto-fonts`: sin letras fallaba una desde la 2.17.0.
+
 ## 2.18.0 (27/12/2026)
 - Nuevo: «Cambiar precios» (en la PC y en el celular, en el menú). Sube o baja un porcentaje los precios de un proveedor,
   de una categoría o de todos, sin entrar producto por producto.

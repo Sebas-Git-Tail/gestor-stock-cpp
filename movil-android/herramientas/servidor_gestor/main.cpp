@@ -3,6 +3,7 @@
 //   crear {json producto} | actualizar {json producto} | eliminar id | fijar id n | ajustar id d
 //   operar venta|compra [{"id":..,"c":..,"pr":..,"p":..}] {json datos} | anular id | cobrar id medio | cobrarparte id 0,2 recargo medio
 //   reporte desde hasta | quecomprar semanas AAAA-MM-DD | caja desde hasta (con hora) | cerrarcaja {json} | borrarcierre id
+//   porvencer dias AAAA-MM-DD | ganancia porcentaje
 //   precios porcentaje redondeo | cambiarprecios porcentaje redondeo (todos) | deshacerprecios
 //   columna nombre tipo | renombrar id nombre | quitarColumna id | moverColumna id pos
 // Respuestas: PUERTO n | CODIGO n | OK [id] | NO texto | RESUMEN json | LISTA json | CAMBIOS json | PARES n | REPORTE ventas cantidad unidades
@@ -189,6 +190,15 @@ int main(int argc, char* argv[])
         else if (c == u"deshacerprecios") {
             const PreciosDeshechos r = stock.deshacerCambioPrecios();
             decir(r.ok ? QStringLiteral("OK %1 %2").arg(r.vueltos).arg(r.distintos) : "NO " + r.error);
+        }
+        else if (c == u"ganancia") responder(stock.fijarGananciaHabitual(p.value(0).toDouble()));
+        else if (c == u"porvencer") {                              // el resumen y nombre|presentación|vence|quedan|sobran|en juego|costo|oferta
+            const QList<ProductoPorVencer> lista = stock.porVencer(p.value(0).toInt(), QDate::fromString(p.value(1), Qt::ISODate));
+            QJsonArray a{textoRescate(lista)};
+            for (const ProductoPorVencer& x : lista)
+                a << QStringList{x.nombre, x.presentacion, textoVence(x), QString::number(x.quedan), QString::number(x.sobran), formatearPrecio(x.enJuego()),
+                                 QString::number(x.costo, 'f', 2), textoCosto(x), textoOferta(x)}.join(u'|');
+            decir("PORVENCER " + json(a));
         }
         else if (c == u"quecomprar") {
             QJsonArray a;

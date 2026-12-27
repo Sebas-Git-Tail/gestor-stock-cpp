@@ -6,6 +6,7 @@
 #include "dialogohistorial.h"
 #include "dialogocaja.h"
 #include "dialogoprecios.h"
+#include "dialogorescate.h"
 #include "dialogocompras.h"
 #include "dialogopendientes.h"
 #include "dialogosincronizacion.h"
@@ -1911,6 +1912,70 @@ private slots:
         QCOMPARE(d.tabla()->rowCount(), 0);
         QVERIFY(stock_->cierresDeCaja().isEmpty() && !borrar->isEnabled());
         QVERIFY(campo("editInicial")->text().isEmpty());
+    }
+
+    void rescatarLoQueVence()
+    {
+        const QDate hoy = QDate::currentDate();
+        const auto poner = [&](int i, int faltan, double precio) {
+            Producto p = *stock_->obtener(id(i));
+            p.vencimiento = hoy.addDays(faltan).toString(Qt::ISODate);
+            p.precios = {{"", precio}};
+            QVERIFY(stock_->actualizar(p).ok);
+            QVERIFY(stock_->fijarCantidad(id(i), 3).ok);
+        };
+        for (const Producto& p : stock_->listar()) {
+            Producto sin = p;
+            sin.vencimiento.clear();
+            QVERIFY(stock_->actualizar(sin).ok);
+        }
+        // Se abre desde el menú ☰, y desde los avisos solo si hay algo que venza
+        auto w = abrir();
+        QAction* accion = w->findChild<QAction*>("actionRescate");
+        QVERIFY(accion && w->findChild<QToolButton*>("btnMenu")->menu()->actions().contains(accion));
+        int abiertos = 0;
+        {
+            Conductor c([&](QWidget* v) { if (auto* d = qobject_cast<DialogoRescate*>(v)) { ++abiertos; d->reject(); } });
+            accion->trigger();
+        }
+        QCOMPARE(abiertos, 1);
+        QVERIFY(DialogoReportes(*stock_, DialogoReportes::Pestana::Avisos).findChild<QPushButton*>("btnRescatar")->isHidden());
+        poner(0, 5, 1300);
+        poner(1, 45, 2000);
+        {
+            DialogoReportes avisos(*stock_, DialogoReportes::Pestana::Avisos);
+            auto* boton = avisos.findChild<QPushButton*>("btnRescatar");
+            QVERIFY(!boton->isHidden());
+            Conductor c([&](QWidget* v) { if (auto* d = qobject_cast<DialogoRescate*>(v)) { ++abiertos; d->reject(); } });
+            boton->click();
+        }
+        QCOMPARE(abiertos, 2);
+
+        DialogoRescate d(*stock_);
+        d.show();
+        QVERIFY(d.minimumSizeHint().width() < 1366 && d.minimumSizeHint().height() < 768 - 90);
+        auto* plazo = d.findChild<QComboBox*>("comboPlazo");
+        auto* ganancia = d.findChild<QLineEdit*>("editGanancia");
+        const auto celda = [&d](int f, int c) { return d.tabla()->item(f, c)->text(); };
+        QCOMPARE(d.tabla()->rowCount(), 1);
+        QCOMPARE(celda(0, 7), QString("Falta saber el costo"));
+        QVERIFY2(d.textoResumen().contains("$\u00A0""3.900 en juego"), qPrintable(d.textoResumen()));
+        QVERIFY(d.textoAyuda().startsWith("De 1 producto no se sabe el costo."));
+        ganancia->setFocus();
+        QTest::keyClicks(ganancia, "30");
+        QCOMPARE(stock_->gananciaHabitual(), 30.0);
+        QCOMPARE(celda(0, 5), QString("$ 1.000 aprox."));
+        QCOMPARE(celda(0, 7), QString("$ 1.000 (23 % menos)"));
+        QVERIFY(d.textoResumen().endsWith("Con las ofertas se pueden rescatar $\u00A0""3.000."));
+        QTest::keyClick(ganancia, Qt::Key_Return);
+        QVERIFY(d.isVisible());
+        QTest::keyClicks(ganancia, "x");                                            // mal escrita: avisa y queda la de antes
+        QVERIFY(d.textoAyuda().startsWith("Ese porcentaje no se puede"));
+        QCOMPARE(stock_->gananciaHabitual(), 30.0);
+        plazo->setCurrentIndex(plazo->findText("2 meses"));
+        QCOMPARE(d.tabla()->rowCount(), 2);
+        QCOMPARE(stock_->obtener(id(0))->precios.first().precio, 1300.0);           // no cambia ningún precio
+        QCOMPARE(DialogoRescate(*stock_).findChild<QLineEdit*>("editGanancia")->text(), QString("30"));
     }
 
     void cambiarPrecios()

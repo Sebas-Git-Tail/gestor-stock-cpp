@@ -307,6 +307,22 @@ struct ProductoAPedir {
     int pedir = 0;
 };
 
+// Un producto vencido o por vencer, con la oferta que conviene hacer (2.19.0, ver Stock::porVencer)
+struct ProductoPorVencer {
+    qint64 productoId = 0;
+    QString nombre, presentacion;    // la presentación del primer precio, que es el que se usa en la cuenta
+    QString vence;                   // "YYYY-MM-DD"
+    int dias = 0;                    // cuántos faltan (negativo = ya venció)
+    int quedan = 0;
+    int sobran = 0;                  // los que no se llegarían a vender antes de esa fecha, al ritmo de ahora
+    double precio = 0;               // 0 = no tiene
+    double costo = 0;                // 0 = no se sabe
+    bool costoEstimado = false;      // salió de la ganancia habitual, no de este producto
+    double oferta = 0;               // el precio sugerido, nunca menor que el costo (0 = ninguno: ver textoOferta)
+
+    double enJuego() const { return std::round(sobran * precio * 100.0) / 100.0; }
+};
+
 // Avisos: poco stock, vencido o por vencer (ver Stock::alertas)
 struct Alerta {
     enum class Tipo { StockBajo, Vencido, PorVencer };

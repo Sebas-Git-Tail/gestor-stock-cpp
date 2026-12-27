@@ -107,6 +107,13 @@ public:
     static constexpr int DIAS_VENTAS_PEDIDO = 56;                      // se miran las ventas de las últimas 8 semanas
     static constexpr int DIAS_MINIMOS_PEDIDO = 14;                     // con menos días, una venta suelta parecería un montón
     QList<ProductoAPedir> queComprar(int semanas, const QDate& hoy = QDate::currentDate()) const;
+    // ---- rescatar lo que vence (2.19.0)
+    // Lo vencido y lo que vence en esos días y todavía está, por fecha: cuánto sobraría y a cuánto ofrecerlo
+    QList<ProductoPorVencer> porVencer(int dias, const QDate& hoy = QDate::currentDate()) const;
+    // Cuánto se le suma al costo en general (30 = 30 %; 0 = no se cargó). Solo para los productos que no tienen
+    // «Ganancia %» ni compras con costo. Queda en este equipo
+    double gananciaHabitual() const;
+    Resultado fijarGananciaHabitual(double porcentaje);
     // ---- cambiar precios en tanda (2.18.0)
     QList<CambioPrecio> preciosActuales() const;                       // los que no están en 0, por nombre; «despues» = «antes»
     // Todo o nada: si algún precio ya no es el «antes» que se mostró, no cambia ninguno. «detalle», para el deshacer

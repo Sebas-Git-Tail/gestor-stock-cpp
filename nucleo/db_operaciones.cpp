@@ -437,6 +437,17 @@ QHash<QString, double> costosPromedio(const QSqlDatabase& db)
     return costos;
 }
 
+// Lo que costó en la última compra con el costo cargado (con dos de la misma hora, el más caro)
+QHash<QString, double> ultimosCostos(const QSqlDatabase& db)
+{
+    QHash<QString, double> costos;
+    QSqlQuery q = consulta(db,
+        "SELECT i.producto_uuid, i.precio_unitario FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id "
+        "WHERE o.tipo = 'compra' AND o.anulada = '' AND i.precio_unitario > 0 AND i.cantidad > 0 ORDER BY o.fecha, i.precio_unitario");
+    while (q.next()) costos.insert(q.value(0).toString(), q.value(1).toDouble());
+    return costos;
+}
+
 // «Ganancia %» cargada en cada producto (uuid del producto -> porcentaje sobre el costo). Solo si la columna
 // sigue siendo de números y no se quitó; los valores negativos no cuentan.
 QHash<QString, double> porcentajesGanancia(const QSqlDatabase& db)
@@ -616,34 +627,66 @@ private:
 
 // ====================================================================== qué comprar
 
-// Cuánto se vende por semana sale de los últimos DIAS_VENTAS_PEDIDO días, pero contando solo los que el producto tuvo
-// stock (o se vendió): si estuvo tres semanas agotado, esas semanas no dicen que no se venda. Para saberlo se
-// deshacen los movimientos día por día desde hoy. Lo anulado no cuenta para nada, como si no hubiera pasado.
+namespace {
+// Cuánto se vende sale de los últimos DIAS_VENTAS_PEDIDO días, pero contando solo los que el producto tuvo stock (o
+// se vendió): si estuvo tres semanas agotado, esas semanas no dicen que no se venda. Para saberlo se deshacen los
+// movimientos día por día desde hoy. Lo anulado no cuenta para nada, como si no hubiera pasado.
 // Todo con enteros: el celular (Stock.kt) tiene que dar lo mismo.
+class RitmoVentas
+{
+public:
+    struct Ritmo { int vendidas = 0, dias = 0; };            // sin ventas, los dos en 0
+
+    RitmoVentas(const QSqlDatabase& db, const QDate& hoy) : hoy_(hoy)
+    {
+        const QString desde = hoy.addDays(1 - Stock::DIAS_VENTAS_PEDIDO).toString(Qt::ISODate), hasta = hoy.toString(Qt::ISODate);
+        // Se cuenta el día en que salió del stock, también si quedó pendiente de cobro
+        QSqlQuery v = consulta(db,
+            "SELECT i.producto_uuid, substr(o.fecha, 1, 10), SUM(i.cantidad) FROM operacion_items i "
+            "JOIN operaciones o ON o.id = i.operacion_id WHERE o.tipo = 'venta' AND o.anulada = '' "
+            "AND substr(o.fecha, 1, 10) BETWEEN ? AND ? GROUP BY 1, 2", {desde, hasta});
+        while (v.next()) ventas_[v.value(0).toString()].insert(v.value(1).toString(), v.value(2).toInt());
+        QSqlQuery m = consulta(db,
+            "SELECT producto_uuid, substr(fecha, 1, 10), SUM(n) FROM ("
+            "SELECT producto_uuid, fecha, delta AS n FROM ajustes_stock WHERE uuid NOT LIKE 'anul-%' "
+            "UNION ALL SELECT i.producto_uuid, o.fecha, CASE o.tipo WHEN 'compra' THEN i.cantidad ELSE -i.cantidad END "
+            "FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id WHERE o.anulada = '') GROUP BY 1, 2");
+        while (m.next()) movimientos_[m.value(0).toString()].insert(m.value(1).toString(), m.value(2).toLongLong());
+    }
+
+    Ritmo de(const QString& uuid, int quedan) const
+    {
+        Ritmo r;
+        const QHash<QString, int> suyas = ventas_.value(uuid);
+        if (suyas.isEmpty()) return r;
+        const QMap<QString, qint64> movidos = movimientos_.value(uuid);
+        qint64 habia = quedan;                               // al terminar cada día, desde hoy para atrás
+        for (int i = 0; i < Stock::DIAS_VENTAS_PEDIDO; ++i) {
+            const QString dia = hoy_.addDays(-i).toString(Qt::ISODate);
+            if (!movidos.isEmpty() && dia < movidos.firstKey()) break;      // todavía no lo tenía
+            const int vendidas = suyas.value(dia);
+            r.vendidas += vendidas;
+            if (habia > 0 || vendidas > 0) ++r.dias;
+            habia -= movidos.value(dia);
+        }
+        r.dias = qMax(r.dias, Stock::DIAS_MINIMOS_PEDIDO);
+        return r;
+    }
+
+private:
+    QDate hoy_;
+    QHash<QString, QHash<QString, int>> ventas_;             // producto -> día -> unidades
+    QHash<QString, QMap<QString, qint64>> movimientos_;      // producto -> día -> cuánto subió o bajó
+};
+}
+
 QList<ProductoAPedir> Stock::queComprar(int semanas, const QDate& hoy) const
 {
     QList<ProductoAPedir> lista;
     semanas = std::clamp(semanas, 1, 26);
     try {
         const bool conMinimo = columnaActiva(CLAVE_STOCK_MIN), conProveedor = columnaActiva(CLAVE_PROVEEDOR);
-        const QString desde = hoy.addDays(1 - DIAS_VENTAS_PEDIDO).toString(Qt::ISODate), hasta = hoy.toString(Qt::ISODate);
-
-        // Se cuenta el día en que salió del stock, también si quedó pendiente de cobro
-        QHash<QString, QHash<QString, int>> ventas;          // producto -> día -> unidades
-        QSqlQuery v = consulta(db_,
-            "SELECT i.producto_uuid, substr(o.fecha, 1, 10), SUM(i.cantidad) FROM operacion_items i "
-            "JOIN operaciones o ON o.id = i.operacion_id WHERE o.tipo = 'venta' AND o.anulada = '' "
-            "AND substr(o.fecha, 1, 10) BETWEEN ? AND ? GROUP BY 1, 2", {desde, hasta});
-        while (v.next()) ventas[v.value(0).toString()].insert(v.value(1).toString(), v.value(2).toInt());
-
-        QHash<QString, QMap<QString, qint64>> movimientos;   // producto -> día -> cuánto subió o bajó
-        QSqlQuery m = consulta(db_,
-            "SELECT producto_uuid, substr(fecha, 1, 10), SUM(n) FROM ("
-            "SELECT producto_uuid, fecha, delta AS n FROM ajustes_stock WHERE uuid NOT LIKE 'anul-%' "
-            "UNION ALL SELECT i.producto_uuid, o.fecha, CASE o.tipo WHEN 'compra' THEN i.cantidad ELSE -i.cantidad END "
-            "FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id WHERE o.anulada = '') GROUP BY 1, 2");
-        while (m.next()) movimientos[m.value(0).toString()].insert(m.value(1).toString(), m.value(2).toLongLong());
-
+        const RitmoVentas ritmo(db_, hoy);
         Proveedores proveedores;
         QSqlQuery q = consulta(db_, "SELECT id, uuid, nombre, proveedor, cantidad, stock_minimo FROM productos WHERE borrado = 0");
         while (q.next()) {
@@ -657,21 +700,10 @@ QList<ProductoAPedir> Stock::queComprar(int semanas, const QDate& hoy) const
             if (conMinimo) p.minimo = qMax(0, q.value(5).toInt());
 
             qint64 hacenFalta = 0;
-            const QHash<QString, int> suyas = ventas.value(uuid);
-            if (!suyas.isEmpty()) {
-                const QMap<QString, qint64> movidos = movimientos.value(uuid);
-                qint64 habia = p.quedan;                     // al terminar cada día, desde hoy para atrás
-                for (int i = 0; i < DIAS_VENTAS_PEDIDO; ++i) {
-                    const QString dia = hoy.addDays(-i).toString(Qt::ISODate);
-                    if (!movidos.isEmpty() && dia < movidos.firstKey()) break;      // todavía no lo tenía
-                    const int vendidas = suyas.value(dia);
-                    p.vendidas += vendidas;
-                    if (habia > 0 || vendidas > 0) ++p.dias;
-                    habia -= movidos.value(dia);
-                }
-                p.dias = qMax(p.dias, DIAS_MINIMOS_PEDIDO);
-                hacenFalta = (qint64(p.vendidas) * semanas * 7 + p.dias - 1) / p.dias;     // para arriba
-            }
+            const RitmoVentas::Ritmo r = ritmo.de(uuid, p.quedan);
+            p.vendidas = r.vendidas;
+            p.dias = r.dias;
+            if (r.dias) hacenFalta = (qint64(r.vendidas) * semanas * 7 + r.dias - 1) / r.dias;     // para arriba
             if (p.minimo > 0) hacenFalta = qMax<qint64>(hacenFalta, qint64(p.minimo) + 1); // con el mínimo justo ya avisa
             if (hacenFalta <= p.quedan) continue;
             p.pedir = int(qMin<qint64>(hacenFalta - p.quedan, 99999));
@@ -683,6 +715,81 @@ QList<ProductoAPedir> Stock::queComprar(int semanas, const QDate& hoy) const
             return std::make_tuple(p.proveedor.isEmpty(), normalizarBusqueda(p.proveedor), normalizarBusqueda(p.nombre), p.nombre, p.productoId);
         };
         std::sort(lista.begin(), lista.end(), [&](const ProductoAPedir& a, const ProductoAPedir& b) { return clave(a) < clave(b); });
+    } catch (const std::exception&) {
+    }
+    return lista;
+}
+
+// ====================================================================== rescatar lo que vence
+
+double Stock::gananciaHabitual() const
+{
+    try {
+        bool ok = false;
+        const double pct = config(QStringLiteral("ganancia_habitual")).toDouble(&ok);
+        return ok && pct > 0 ? pct : 0;
+    } catch (const std::exception&) {
+        return 0;
+    }
+}
+
+Resultado Stock::fijarGananciaHabitual(double porcentaje)
+{
+    try {
+        fijarConfigLocal(QStringLiteral("ganancia_habitual"), porcentaje > 0 ? QString::number(porcentaje, 'g', 15) : QString());
+        return {true, QString(), 0};
+    } catch (const std::exception& e) {
+        return {false, QString::fromUtf8(e.what()), 0};
+    }
+}
+
+// El costo sale de la «Ganancia %» del producto o de las compras: el promedio o la última, lo que sea más caro, porque si
+// aumentó, el promedio queda por debajo de lo que costó lo que hay. Si no hay ninguno, de la ganancia habitual. Con varios
+// precios se usa el primero.
+QList<ProductoPorVencer> Stock::porVencer(int dias, const QDate& hoy) const
+{
+    QList<ProductoPorVencer> lista;
+    try {
+        if (!columnaActiva(CLAVE_VENCIMIENTO)) return lista;
+        const RitmoVentas ritmo(db_, hoy);
+        const QHash<QString, double> costos = costosPromedio(db_), ultimos = ultimosCostos(db_), porcentajes = porcentajesGanancia(db_);
+        const double habitual = gananciaHabitual();
+        QHash<qint64, Precio> precios;
+        QSqlQuery r = consulta(db_, "SELECT producto_id, presentacion, precio FROM precios WHERE precio > 0 ORDER BY producto_id, orden");
+        while (r.next())
+            if (!precios.contains(r.value(0).toLongLong())) precios.insert(r.value(0).toLongLong(), {r.value(1).toString(), r.value(2).toDouble()});
+
+        QSqlQuery q = consulta(db_, "SELECT id, uuid, nombre, cantidad, vencimiento FROM productos WHERE borrado = 0 AND cantidad > 0 "
+                                    "AND vencimiento IS NOT NULL AND vencimiento <> '' AND vencimiento <= ?",
+                               {hoy.addDays(qBound(0, dias, 366)).toString(Qt::ISODate)});
+        while (q.next()) {
+            ProductoPorVencer p;
+            p.productoId = q.value(0).toLongLong();
+            const QString uuid = q.value(1).toString();
+            p.nombre = q.value(2).toString();
+            p.quedan = q.value(3).toInt();
+            p.vence = q.value(4).toString();
+            const auto faltan = diasParaVencer(p.vence, hoy);
+            if (!faltan) continue;
+            p.dias = *faltan;
+            const RitmoVentas::Ritmo v = ritmo.de(uuid, p.quedan);
+            const qint64 seVenden = p.dias > 0 && v.dias ? qint64(v.vendidas) * p.dias / v.dias : 0;
+            p.sobran = int(qMax<qint64>(0, p.quedan - seVenden));
+
+            const Precio precio = precios.value(p.productoId);
+            p.presentacion = precio.presentacion;
+            p.precio = precio.precio;
+            if (porcentajes.contains(uuid)) p.costo = aCentavos(p.precio * 100.0 / (100.0 + porcentajes.value(uuid)));
+            else if (costos.contains(uuid)) p.costo = aCentavos(qMax(costos.value(uuid), ultimos.value(uuid)));
+            else if (habitual > 0 && p.precio > 0) {
+                p.costo = aCentavos(p.precio * 100.0 / (100.0 + habitual));
+                p.costoEstimado = true;
+            }
+            if (p.sobran > 0) p.oferta = ofertaSugerida(p.precio, p.costo, p.dias);
+            lista.append(p);
+        }
+        const auto clave = [](const ProductoPorVencer& p) { return std::make_tuple(p.dias, normalizarBusqueda(p.nombre), p.nombre, p.productoId); };
+        std::sort(lista.begin(), lista.end(), [&](const ProductoPorVencer& a, const ProductoPorVencer& b) { return clave(a) < clave(b); });
     } catch (const std::exception&) {
     }
     return lista;

@@ -50,6 +50,15 @@ QString textoRitmo(int vendidas, int dias);                 // "3 por semana", "
 // El pedido para pegar en WhatsApp, con cada producto y cuántos (los que tienen 0 no van). Vacío si no queda ninguno
 QString textoPedido(const QList<QPair<QString, int>>& productos);
 
+// ---- rescatar lo que vence
+// A cuánto ofrecerlo para que se venda antes de vencer: cuanto menos falta, más cerca del costo (la última semana, al
+// costo). Va redondeado y siempre queda por debajo del precio y nunca por debajo del costo; 0 si no hay forma
+double ofertaSugerida(double precio, double costo, int dias);
+QString textoVence(const ProductoPorVencer& p);            // "Venció el 20/12", "Hoy", "Mañana", "En 9 días (05/01)"
+QString textoCosto(const ProductoPorVencer& p);            // "$ 1.250,50", "$ 1.539 aprox." (para arriba) o vacío
+QString textoOferta(const ProductoPorVencer& p);           // "$ 1.600 (20 % menos)" o por qué no hay
+QString textoRescate(const QList<ProductoPorVencer>& lista);   // cuánta plata está en juego y cuánta se puede rescatar
+
 // ---- cambiar precios
 // El precio con el porcentaje (negativo = baja), redondeado al múltiplo más cercano de «redondeo» (0 = a centavos).
 // El redondeo nunca da vuelta el cambio (un aumento no baja el precio) ni deja un precio en 0.

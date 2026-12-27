@@ -188,6 +188,20 @@ class UtilTest {
         assertEquals("2026-12-27T00:00:00", inicioDeCaja("2026-12-19T23:00:00", "2026-12-27T20:40:00"))
     }
 
+    @Test fun laOfertaDeLoQueVence() {
+        assertEquals(1500.0, ofertaSugerida(2000.0, 1500.0, 7), 0.0)
+        assertEquals(1700.0, ofertaSugerida(2000.0, 1500.0, 8), 0.0)
+        assertEquals(1800.0, ofertaSugerida(2000.0, 1500.0, 30), 0.0)
+        assertEquals(1900.0, ofertaSugerida(2000.0, 1500.0, 31), 0.0)
+        assertEquals(970.0, ofertaSugerida(1000.0, 961.54, 3), 0.0)
+        assertEquals(900.0, ofertaSugerida(1000.0, 769.23, 60), 0.0)
+        assertEquals(250.0, ofertaSugerida(300.0, 230.77, 5), 0.0)
+        assertEquals(0.0, ofertaSugerida(1000.0, 995.0, 5), 0.0)
+        assertEquals(0.0, ofertaSugerida(1000.0, 1200.0, 5), 0.0)
+        assertEquals(0.0, ofertaSugerida(1000.0, 0.0, 5), 0.0)
+        assertEquals(0.0, ofertaSugerida(2000.0, 1500.0, -1), 0.0)
+    }
+
     @Test fun elPrecioNuevo() {
         assertEquals(3500.0, precioNuevo(3200.0, 10.0, 100.0), 0.0)
         assertEquals(3900.0, precioNuevo(3500.0, 10.0, 100.0), 0.0)          // 3850: la mitad, para arriba

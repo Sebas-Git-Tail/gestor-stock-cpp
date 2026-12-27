@@ -1042,6 +1042,16 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         return costos
     }
 
+    // Lo que costó en la última compra con el costo cargado (con dos de la misma hora, el más caro)
+    private fun ultimosCostos(): Map<String, Double> {
+        val costos = HashMap<String, Double>()
+        db.consultar("SELECT i.producto_uuid, i.precio_unitario FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id " +
+            "WHERE o.tipo = 'compra' AND o.anulada = '' AND i.precio_unitario > 0 AND i.cantidad > 0 ORDER BY o.fecha, i.precio_unitario") {
+            costos[it.texto(0)] = it.real(1)
+        }
+        return costos
+    }
+
     // «Ganancia %» de cada producto (si la columna sigue siendo de números y no se quitó; los negativos no cuentan)
     private fun porcentajesGanancia(): Map<String, Double> {
         val porcentajes = HashMap<String, Double>()
@@ -1158,20 +1168,7 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
     fun queComprar(semanas: Int, hoy: LocalDate = LocalDate.now()): List<ProductoAPedir> = try {
         val conMinimo = columnaActiva(CLAVE_STOCK_MIN)
         val conProveedor = columnaActiva(CLAVE_PROVEEDOR)
-        val ventas = HashMap<String, HashMap<String, Int>>()               // producto -> día -> unidades
-        db.consultar("SELECT i.producto_uuid, substr(o.fecha, 1, 10), SUM(i.cantidad) FROM operacion_items i " +
-            "JOIN operaciones o ON o.id = i.operacion_id WHERE o.tipo = 'venta' AND o.anulada = '' " +
-            "AND substr(o.fecha, 1, 10) BETWEEN ? AND ? GROUP BY 1, 2",
-            hoy.minusDays(DIAS_VENTAS_PEDIDO - 1L).toString(), hoy.toString()) { q ->
-            ventas.getOrPut(q.texto(0)) { HashMap() }[q.texto(1)] = q.entero(2).toInt()
-        }
-        val movimientos = HashMap<String, TreeMap<String, Long>>()         // producto -> día -> cuánto subió o bajó
-        db.consultar("SELECT producto_uuid, substr(fecha, 1, 10), SUM(n) FROM (" +
-            "SELECT producto_uuid, fecha, delta AS n FROM ajustes_stock WHERE uuid NOT LIKE 'anul-%' " +
-            "UNION ALL SELECT i.producto_uuid, o.fecha, CASE o.tipo WHEN 'compra' THEN i.cantidad ELSE -i.cantidad END " +
-            "FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id WHERE o.anulada = '') GROUP BY 1, 2") { q ->
-            movimientos.getOrPut(q.texto(0)) { TreeMap() }[q.texto(1)] = q.entero(2)
-        }
+        val ritmo = RitmoVentas(hoy)
         val proveedores = Proveedores()
         val lista = mutableListOf<ProductoAPedir>()
         db.consultar("SELECT id, uuid, nombre, proveedor, cantidad, stock_minimo FROM productos WHERE borrado = 0") { q ->
@@ -1179,24 +1176,8 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
             proveedores.anotar(proveedor)
             val quedan = q.entero(4).toInt()
             val minimo = if (conMinimo) maxOf(0, q.entero(5).toInt()) else 0
-            var vendidas = 0
-            var dias = 0
-            var hacenFalta = 0L
-            val suyas = ventas[q.texto(1)]
-            if (suyas != null) {
-                val movidos = movimientos[q.texto(1)] ?: TreeMap()
-                var habia = quedan.toLong()                                // al terminar cada día, desde hoy para atrás
-                for (i in 0 until DIAS_VENTAS_PEDIDO) {
-                    val dia = hoy.minusDays(i.toLong()).toString()
-                    if (movidos.isNotEmpty() && dia < movidos.firstKey()) break       // todavía no lo tenía
-                    val n = suyas[dia] ?: 0
-                    vendidas += n
-                    if (habia > 0 || n > 0) dias++
-                    habia -= movidos[dia] ?: 0L
-                }
-                dias = maxOf(dias, DIAS_MINIMOS_PEDIDO)
-                hacenFalta = (vendidas.toLong() * semanas.coerceIn(1, 26) * 7 + dias - 1) / dias    // para arriba
-            }
+            val (vendidas, dias) = ritmo.de(q.texto(1), quedan)
+            var hacenFalta = if (dias > 0) (vendidas.toLong() * semanas.coerceIn(1, 26) * 7 + dias - 1) / dias else 0L    // para arriba
             if (minimo > 0) hacenFalta = maxOf(hacenFalta, minimo + 1L)    // con el mínimo justo ya avisa
             if (hacenFalta > quedan)
                 lista += ProductoAPedir(q.entero(0), q.texto(2), proveedor, vendidas, dias, quedan, minimo,
@@ -1205,6 +1186,98 @@ class Stock(val ruta: String, abrirBd: (String) -> Bd) : BaseSinc {
         lista.replaceAll { p -> proveedores.principal(p.proveedor).let { (principal, otro) -> p.copy(proveedor = principal, otroProveedor = otro) } }
         lista.sortWith(compareBy({ it.proveedor.isEmpty() }, { normalizarBusqueda(it.proveedor) }, { normalizarBusqueda(it.nombre) },
             { it.nombre }, { it.productoId }))
+        lista
+    } catch (_: Exception) { emptyList() }
+
+    /** Cuánto se vende cada producto: cuántas unidades en cuántos días con stock (sin ventas, los dos en 0). Explicado en la PC. */
+    private inner class RitmoVentas(private val hoy: LocalDate) {
+        private val ventas = HashMap<String, HashMap<String, Int>>()               // producto -> día -> unidades
+        private val movimientos = HashMap<String, TreeMap<String, Long>>()         // producto -> día -> cuánto subió o bajó
+
+        init {
+            db.consultar("SELECT i.producto_uuid, substr(o.fecha, 1, 10), SUM(i.cantidad) FROM operacion_items i " +
+                "JOIN operaciones o ON o.id = i.operacion_id WHERE o.tipo = 'venta' AND o.anulada = '' " +
+                "AND substr(o.fecha, 1, 10) BETWEEN ? AND ? GROUP BY 1, 2",
+                hoy.minusDays(DIAS_VENTAS_PEDIDO - 1L).toString(), hoy.toString()) { q ->
+                ventas.getOrPut(q.texto(0)) { HashMap() }[q.texto(1)] = q.entero(2).toInt()
+            }
+            db.consultar("SELECT producto_uuid, substr(fecha, 1, 10), SUM(n) FROM (" +
+                "SELECT producto_uuid, fecha, delta AS n FROM ajustes_stock WHERE uuid NOT LIKE 'anul-%' " +
+                "UNION ALL SELECT i.producto_uuid, o.fecha, CASE o.tipo WHEN 'compra' THEN i.cantidad ELSE -i.cantidad END " +
+                "FROM operacion_items i JOIN operaciones o ON o.id = i.operacion_id WHERE o.anulada = '') GROUP BY 1, 2") { q ->
+                movimientos.getOrPut(q.texto(0)) { TreeMap() }[q.texto(1)] = q.entero(2)
+            }
+        }
+
+        fun de(uuid: String, quedan: Int): Pair<Int, Int> {
+            val suyas = ventas[uuid] ?: return 0 to 0
+            val movidos = movimientos[uuid] ?: TreeMap()
+            var vendidas = 0
+            var dias = 0
+            var habia = quedan.toLong()                                    // al terminar cada día, desde hoy para atrás
+            for (i in 0 until DIAS_VENTAS_PEDIDO) {
+                val dia = hoy.minusDays(i.toLong()).toString()
+                if (movidos.isNotEmpty() && dia < movidos.firstKey()) break           // todavía no lo tenía
+                val n = suyas[dia] ?: 0
+                vendidas += n
+                if (habia > 0 || n > 0) dias++
+                habia -= movidos[dia] ?: 0L
+            }
+            return vendidas to maxOf(dias, DIAS_MINIMOS_PEDIDO)
+        }
+    }
+
+    // ====================================================================== rescatar lo que vence
+
+    /** Cuánto se le suma al costo en general (30 = 30 %; 0 = no se cargó), para los productos sin otro dato. Solo en este equipo. */
+    fun gananciaHabitual(): Double = try {
+        config("ganancia_habitual").toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0
+    } catch (_: Exception) { 0.0 }
+
+    fun fijarGananciaHabitual(porcentaje: Double): Resultado = intentar(0) {
+        fijarConfigLocal("ganancia_habitual", if (porcentaje > 0) porcentaje.toString() else "")
+        Resultado(true)
+    }
+
+    /**
+     * Lo vencido y lo que vence en esos [dias] y todavía está, por fecha: cuánto sobraría y a cuánto ofrecerlo. La misma
+     * cuenta que Stock::porVencer de la PC (allá está explicada).
+     */
+    fun porVencer(dias: Int, hoy: LocalDate = LocalDate.now()): List<ProductoPorVencer> = try {
+        val lista = mutableListOf<ProductoPorVencer>()
+        if (columnaActiva(CLAVE_VENCIMIENTO)) {
+            val ritmo = RitmoVentas(hoy)
+            val costos = costosPromedio()
+            val ultimos = ultimosCostos()
+            val porcentajes = porcentajesGanancia()
+            val habitual = gananciaHabitual()
+            val precios = HashMap<Long, Precio>()
+            db.consultar("SELECT producto_id, presentacion, precio FROM precios WHERE precio > 0 ORDER BY producto_id, orden") { q ->
+                precios.putIfAbsent(q.entero(0), Precio(q.texto(1), q.real(2)))
+            }
+            db.consultar("SELECT id, uuid, nombre, cantidad, vencimiento FROM productos WHERE borrado = 0 AND cantidad > 0 " +
+                "AND vencimiento IS NOT NULL AND vencimiento <> '' AND vencimiento <= ?", hoy.plusDays(dias.coerceIn(0, 366).toLong()).toString()) { q ->
+                val faltan = diasParaVencer(q.texto(4), hoy) ?: return@consultar
+                val uuid = q.texto(1)
+                val quedan = q.entero(3).toInt()
+                val (vendidas, diasVenta) = ritmo.de(uuid, quedan)
+                val seVenden = if (faltan > 0 && diasVenta > 0) vendidas.toLong() * faltan / diasVenta else 0L
+                val sobran = maxOf(0L, quedan - seVenden).toInt()
+                val precio = precios[q.entero(0)] ?: Precio()
+                val porcentaje = porcentajes[uuid]
+                val comprado = costos[uuid]
+                val estimado = porcentaje == null && comprado == null && habitual > 0 && precio.precio > 0
+                val costo = when {
+                    porcentaje != null -> aCentavos(precio.precio * 100.0 / (100.0 + porcentaje))
+                    comprado != null -> aCentavos(maxOf(comprado, ultimos[uuid] ?: 0.0))
+                    estimado -> aCentavos(precio.precio * 100.0 / (100.0 + habitual))
+                    else -> 0.0
+                }
+                lista += ProductoPorVencer(q.entero(0), q.texto(2), precio.presentacion, q.texto(4), faltan, quedan, sobran, precio.precio, costo,
+                    estimado, if (sobran > 0) ofertaSugerida(precio.precio, costo, faltan) else 0.0)
+            }
+            lista.sortWith(compareBy({ it.dias }, { normalizarBusqueda(it.nombre) }, { it.nombre }, { it.productoId }))
+        }
         lista
     } catch (_: Exception) { emptyList() }
 

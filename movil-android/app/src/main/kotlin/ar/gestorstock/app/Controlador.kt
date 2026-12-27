@@ -495,6 +495,12 @@ class Controlador(private val contexto: Context, private val stock: Stock) {
     fun ultimoCambioPrecios(): CambioAnterior = s { ultimoCambioPrecios() }
     fun deshacerCambioPrecios(): PreciosDeshechos = s { deshacerCambioPrecios() }.also { resultado(Resultado(it.ok, it.error)) }
 
+    // ================================================================ rescatar lo que vence
+
+    fun porVencer(dias: Int): List<ProductoPorVencer> = s { porVencer(dias) }
+    fun gananciaHabitual(): Double = s { gananciaHabitual() }
+    fun fijarGananciaHabitual(porcentaje: Double) { s { fijarGananciaHabitual(porcentaje) } }
+
     // ================================================================ qué comprar
 
     private val prefsCompras = contexto.getSharedPreferences("compras", Context.MODE_PRIVATE)

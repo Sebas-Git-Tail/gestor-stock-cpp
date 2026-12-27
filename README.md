@@ -69,6 +69,7 @@ La hice para una dietética real, que vende el mismo producto en varios tamaños
 - **Qué comprar**: según lo que se vende por semana y lo que queda, arma el pedido de cada proveedor listo para mandar por WhatsApp.
 - **Cierre de caja**: dice cuánto efectivo tendría que haber, escribís cuánto hay y queda anotada la diferencia.
 - **Cambiar precios**: sube o baja un porcentaje los de un proveedor o una categoría, con redondeo, viendo antes cómo queda cada uno. Se puede deshacer.
+- **Rescatar lo que vence**: cuánta plata hay en juego en lo que está por vencer y a cuánto ofrecerlo sin bajar del costo.
 - **Ventas pendientes de cobro**: el cliente se lleva los productos y paga después. Baja el stock en el momento y suma en los reportes el día que se cobra.
 - **Historial** de cada venta y compra, con devoluciones (se anulan sin borrar el registro).
 - **Códigos de barras**: lector USB en la PC y cámara en el celular.

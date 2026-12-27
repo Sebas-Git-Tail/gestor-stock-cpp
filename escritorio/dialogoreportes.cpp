@@ -3,12 +3,16 @@
 #include "ui_dialogo_reportes.h"
 
 #include "db.h"
+#include "dialogorescate.h"
 #include "util.h"
 
 #include <QCalendarWidget>
 #include <QHeaderView>
 #include <QLocale>
+#include <QPushButton>
 #include <QTableWidget>
+
+#include <algorithm>
 
 namespace {
 enum Periodo { Hoy, Semana, EsteMes, MesAnterior, EsteAnio, Personalizado };
@@ -63,6 +67,10 @@ DialogoReportes::DialogoReportes(Stock& stock, Pestana pestana, QWidget* parent)
     connect(ui->comboPeriodo, &QComboBox::currentIndexChanged, this, &DialogoReportes::periodoElegido);
     connect(ui->editDesde, &QDateEdit::dateChanged, this, [this] { if (!armando_) { ui->comboPeriodo->setCurrentIndex(Personalizado); actualizar(); } });
     connect(ui->editHasta, &QDateEdit::dateChanged, this, [this] { if (!armando_) { ui->comboPeriodo->setCurrentIndex(Personalizado); actualizar(); } });
+
+    ui->btnRescatar->setIcon(tema::icono(QStringLiteral("calendario")));
+    ui->btnRescatar->setAutoDefault(false);
+    connect(ui->btnRescatar, &QPushButton::clicked, this, [this] { DialogoRescate(stock_, this).exec(); });
 
     ui->comboPeriodo->setCurrentIndex(EsteMes);
     periodoElegido(EsteMes);
@@ -149,6 +157,7 @@ void DialogoReportes::cargarAvisos()
         ui->tablaAvisos->item(i, 1)->setForeground(color);
         ui->tablaAvisos->item(i, 1)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     }
+    ui->btnRescatar->setVisible(std::any_of(avisos.begin(), avisos.end(), [](const Alerta& a) { return a.tipo != Alerta::Tipo::StockBajo; }));
     ui->labelAvisos->setText(avisos.isEmpty()
         ? tr("No hay avisos: ningún producto está por debajo de su stock mínimo ni vence en los próximos 30 días.")
         : tr("Productos por debajo de su stock mínimo, vencidos o que vencen en los próximos 30 días."));

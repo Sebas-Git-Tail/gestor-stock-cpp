@@ -364,6 +364,75 @@ QString textoPedido(const QList<QPair<QString, int>>& productos)
     return renglones.isEmpty() ? QString() : QStringLiteral("Hola, te paso el pedido:\n") + renglones.join(QLatin1Char('\n'));
 }
 
+// ====================================================================== rescatar lo que vence
+
+double ofertaSugerida(double precio, double costo, int dias)
+{
+    if (!(costo > 0) || !(precio > costo) || dias < 0) return 0;
+    const double parte = dias <= 7 ? 1.0 : dias <= 15 ? 2.0 / 3.0 : dias <= 30 ? 0.5 : 1.0 / 3.0;   // de la ganancia
+    const double justo = std::round((precio - (precio - costo) * parte) * 100.0) / 100.0;
+    for (const double paso : {100.0, 50.0, 10.0}) {
+        double oferta = std::ceil(justo / paso) * paso;      // para arriba: así no baja del costo
+        if (oferta >= precio) oferta = (std::ceil(precio / paso) - 1) * paso;
+        if (oferta >= costo) return oferta;
+    }
+    return 0;
+}
+
+QString textoVence(const ProductoPorVencer& p)
+{
+    const QString fecha = QDate::fromString(p.vence, Qt::ISODate).toString(QStringLiteral("dd/MM"));
+    if (p.dias < 0) return QStringLiteral("Venció el %1").arg(fecha);
+    if (p.dias == 0) return QStringLiteral("Hoy");
+    if (p.dias == 1) return QStringLiteral("Mañana");
+    return QStringLiteral("En %1 días (%2)").arg(QString::number(p.dias), fecha);
+}
+
+QString textoCosto(const ProductoPorVencer& p)
+{
+    if (!(p.costo > 0)) return QString();
+    return p.costoEstimado ? QStringLiteral("%1 aprox.").arg(formatearPrecio(std::ceil(p.costo))) : formatearPrecio(p.costo);
+}
+
+QString textoOferta(const ProductoPorVencer& p)
+{
+    if (p.dias < 0) return QStringLiteral("Ya venció");
+    if (p.sobran == 0) return QStringLiteral("Se vende a tiempo");
+    if (p.oferta > 0)
+        return QStringLiteral("%1 (%2 % menos)").arg(formatearPrecio(p.oferta), QString::number(qMax(1, int(std::round((p.precio - p.oferta) / p.precio * 100.0)))));
+    if (!(p.precio > 0)) return QStringLiteral("No tiene precio");
+    if (!(p.costo > 0)) return QStringLiteral("Falta saber el costo");
+    return QStringLiteral("No se puede bajar sin perder");
+}
+
+QString textoRescate(const QList<ProductoPorVencer>& lista)
+{
+    qint64 sobran = 0, vencidas = 0;
+    double enJuego = 0, perdido = 0, rescate = 0;
+    bool porVencer = false;
+    for (const ProductoPorVencer& p : lista) {
+        if (p.dias < 0) {
+            vencidas += p.quedan;
+            perdido += p.enJuego();
+            continue;
+        }
+        porVencer = true;
+        sobran += p.sobran;
+        enJuego += p.enJuego();
+        rescate += p.sobran * p.oferta;
+    }
+    QStringList partes;
+    if (sobran > 0)
+        partes << (sobran == 1 ? QStringLiteral("Al ritmo de ahora quedaría 1 sin vender: hay %1 en juego.").arg(formatearPrecio(enJuego))
+                               : QStringLiteral("Al ritmo de ahora quedarían %1 sin vender: hay %2 en juego.").arg(QString::number(sobran), formatearPrecio(enJuego)));
+    else if (porVencer) partes << QStringLiteral("Al ritmo de ahora se vende todo antes de que venza.");
+    if (rescate > 0) partes << QStringLiteral("Con las ofertas se pueden rescatar %1.").arg(formatearPrecio(rescate));
+    if (vencidas > 0)
+        partes << (vencidas == 1 ? QStringLiteral("Ya venció 1, que valía %1.").arg(formatearPrecio(perdido))
+                                 : QStringLiteral("Ya vencieron %1, que valían %2.").arg(QString::number(vencidas), formatearPrecio(perdido)));
+    return partes.join(QLatin1Char(' ')).replace(QLatin1String("$ "), QStringLiteral("$\u00A0"));   // «$» y el número, en el mismo renglón
+}
+
 // ====================================================================== cambiar precios
 
 double precioNuevo(double precio, double porcentaje, double redondeo)

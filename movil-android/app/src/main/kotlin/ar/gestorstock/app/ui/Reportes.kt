@@ -33,7 +33,7 @@ class EstadoReportes(verAvisos: Boolean) {
 private val PERIODOS = listOf("Hoy", "Últimos 7 días", "Este mes", "Mes anterior", "Este año", "Elegir fechas")
 
 @Composable
-fun PantallaReportes(c: Controlador, e: EstadoReportes, alVolver: () -> Unit, alEditar: (Long) -> Unit) {
+fun PantallaReportes(c: Controlador, e: EstadoReportes, alVolver: () -> Unit, alEditar: (Long) -> Unit, alRescatar: () -> Unit) {
     var eligiendo by remember { mutableStateOf("") }
 
     Pagina("Reportes y avisos", alVolver) {
@@ -41,7 +41,7 @@ fun PantallaReportes(c: Controlador, e: EstadoReportes, alVolver: () -> Unit, al
             Tab(e.pestana == 0, { e.pestana = 0 }, text = { Text("Ventas") })
             Tab(e.pestana == 1, { e.pestana = 1 }, text = { Text(if (c.alertas.isNotEmpty()) "Avisos (${c.alertas.size})" else "Avisos") })
         }
-        if (e.pestana == 0) Ventas(c, e) { eligiendo = it } else Avisos(c.alertas, alEditar)
+        if (e.pestana == 0) Ventas(c, e) { eligiendo = it } else Avisos(c.alertas, alEditar, alRescatar)
     }
 
     if (eligiendo.isNotEmpty()) {
@@ -110,12 +110,15 @@ private fun ColumnScope.Ventas(c: Controlador, e: EstadoReportes, alElegirFecha:
 }
 
 @Composable
-private fun ColumnScope.Avisos(alertas: List<Alerta>, alEditar: (Long) -> Unit) {
+private fun ColumnScope.Avisos(alertas: List<Alerta>, alEditar: (Long) -> Unit, alRescatar: () -> Unit) {
     if (alertas.isEmpty()) {
         TextoVacio("No hay avisos: ningún producto está por debajo de su stock mínimo ni vence en los próximos 30 días.")
         return
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
+        if (alertas.any { it.tipo != Alerta.Tipo.StockBajo }) item {
+            BotonClaro("Rescatar lo que vence", Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp), alTocar = alRescatar)
+        }
         items(alertas) { a ->
             Column(Modifier.fillMaxWidth().clickable { alEditar(a.productoId) }.padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {

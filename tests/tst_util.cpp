@@ -200,6 +200,61 @@ private slots:
         QCOMPARE(inicioDeCaja("2026-12-19T23:00:00", "2026-12-27T20:40:00"), QString("2026-12-27T00:00:00"));   // más de una semana
     }
 
+    void laOfertaDeLoQueVence()
+    {
+        QCOMPARE(ofertaSugerida(2000, 1500, 7), 1500.0);             // la última semana, al costo
+        QCOMPARE(ofertaSugerida(2000, 1500, 0), 1500.0);
+        QCOMPARE(ofertaSugerida(2000, 1500, 8), 1700.0);             // 1666,67: para arriba, nunca por debajo de lo justo
+        QCOMPARE(ofertaSugerida(2000, 1500, 30), 1800.0);            // 1750
+        QCOMPARE(ofertaSugerida(2000, 1500, 31), 1900.0);            // 1833,33
+        QCOMPARE(ofertaSugerida(2000, 1538.46, 3), 1600.0);
+        QCOMPARE(ofertaSugerida(1000, 961.54, 3), 970.0);            // a $ 100 y a $ 50 no entra: a $ 10
+        QCOMPARE(ofertaSugerida(1000, 769.23, 60), 900.0);           // 923 daría 1000: el de abajo
+        QCOMPARE(ofertaSugerida(300, 230.77, 5), 250.0);
+        QCOMPARE(ofertaSugerida(1000, 995, 5), 0.0);                 // no hay lugar
+        QCOMPARE(ofertaSugerida(5, 1, 5), 0.0);
+        QCOMPARE(ofertaSugerida(1000, 1000, 5), 0.0);
+        QCOMPARE(ofertaSugerida(1000, 1200, 5), 0.0);
+        QCOMPARE(ofertaSugerida(1000, 0, 5), 0.0);                   // no se sabe
+        QCOMPARE(ofertaSugerida(0, 0, 5), 0.0);
+        QCOMPARE(ofertaSugerida(2000, 1500, -1), 0.0);               // ya venció
+        for (int precio = 10; precio <= 30000; precio += 37)
+            for (int dias : {0, 7, 10, 20, 50})
+                for (double ganancia : {5.0, 30.0, 45.5, 100.0}) {
+                    const double costo = std::round(precio * 10000.0 / (100.0 + ganancia)) / 100.0, oferta = ofertaSugerida(precio, costo, dias);
+                    QVERIFY(oferta == 0 || (oferta >= costo && oferta < precio));
+                }
+
+        ProductoPorVencer p;
+        p.vence = "2027-01-05";
+        p.dias = 9; p.quedan = 6; p.sobran = 4; p.precio = 2000; p.costo = 1500; p.oferta = 1700;
+        QCOMPARE(textoVence(p), QString("En 9 días (05/01)"));
+        QCOMPARE(textoOferta(p), QString("$ 1.700 (15 % menos)"));
+        QCOMPARE(textoRescate({p}), QString("Al ritmo de ahora quedarían 4 sin vender: hay $\u00A0""8.000 en juego. Con las ofertas se pueden rescatar $\u00A0""6.800."));
+        QCOMPARE(textoCosto(p), QString("$ 1.500"));
+        ProductoPorVencer q = p;
+        q.costo = 1538.46;
+        QCOMPARE(textoCosto(q), QString("$ 1.538,46"));
+        q.costoEstimado = true;
+        QCOMPARE(textoCosto(q), QString("$ 1.539 aprox."));
+        q.oferta = 0;
+        QCOMPARE(textoOferta(q), QString("No se puede bajar sin perder"));
+        q.costo = 0;
+        QCOMPARE(textoCosto(q), QString());
+        QCOMPARE(textoOferta(q), QString("Falta saber el costo"));
+        q.precio = 0;
+        QCOMPARE(textoOferta(q), QString("No tiene precio"));
+        q.sobran = 0;
+        QCOMPARE(textoOferta(q), QString("Se vende a tiempo"));
+        QCOMPARE(textoRescate({q}), QString("Al ritmo de ahora se vende todo antes de que venza."));
+        ProductoPorVencer v = p;
+        v.dias = -3; v.quedan = v.sobran = 1; v.oferta = 0;
+        QCOMPARE(textoVence(v), QString("Venció el 05/01"));
+        QCOMPARE(textoOferta(v), QString("Ya venció"));
+        QCOMPARE(textoRescate({v}), QString("Ya venció 1, que valía $\u00A0""2.000."));
+        QCOMPARE(textoRescate({}), QString());
+    }
+
     void elPrecioNuevo()
     {
         QCOMPARE(precioNuevo(3200, 10, 100), 3500.0);                // 3520: al más cercano

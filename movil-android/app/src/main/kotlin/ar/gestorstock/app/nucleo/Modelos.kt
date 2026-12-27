@@ -156,6 +156,15 @@ data class Reporte(
     var masVendidos: List<ProductoVendido> = emptyList(),
 )
 
+/**
+ * Un producto vencido o por vencer, con la oferta que conviene hacer (ver Stock.porVencer; los campos están explicados en
+ * modelos.h de la PC). [dias] negativo = ya venció; [precio], [costo] y [oferta] en 0 = no hay.
+ */
+data class ProductoPorVencer(val productoId: Long, val nombre: String, val presentacion: String, val vence: String, val dias: Int,
+                             val quedan: Int, val sobran: Int, val precio: Double, val costo: Double, val costoEstimado: Boolean, val oferta: Double) {
+    val enJuego get() = aCentavos(sobran * precio)
+}
+
 /** Un precio de un producto, para cambiar varios a la vez (ver Stock.preciosActuales). [orden]: cuál de los del producto. */
 data class CambioPrecio(val productoId: Long, val orden: Int, val producto: String, val presentacion: String, val proveedor: String,
                         val otroProveedor: String, val categoria: String, val antes: Double, val despues: Double = antes)

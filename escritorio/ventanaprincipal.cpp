@@ -9,6 +9,7 @@
 #include "dialogocompras.h"
 #include "dialogopendientes.h"
 #include "dialogoprecios.h"
+#include "dialogorescate.h"
 #include "dialogosincronizacion.h"
 #include "importarexcel.h"
 #include "portapapeles.h"
@@ -152,6 +153,7 @@ void VentanaPrincipal::armarMenu()
     // Reportes, sincronizar y columnas están a la vista (armarEstilo); en el menú queda lo menos usado
     auto* menu = new QMenu(this);
     menu->addAction(ui->actionPrecios);
+    menu->addAction(ui->actionRescate);
     menu->addSeparator();
     menu->addAction(ui->actionImportar);
     menu->addAction(ui->actionExportar);
@@ -188,6 +190,7 @@ void VentanaPrincipal::conectar()
     connect(ui->actionQueComprar, &QAction::triggered, this, &VentanaPrincipal::queComprar);
     connect(ui->actionCaja, &QAction::triggered, this, &VentanaPrincipal::cierreDeCaja);
     connect(ui->actionPrecios, &QAction::triggered, this, &VentanaPrincipal::cambiarPrecios);
+    connect(ui->actionRescate, &QAction::triggered, this, [this] { DialogoRescate(*stock_, this).exec(); });
     connect(ui->labelAvisos, &QLabel::linkActivated, this, [this] { abrirReportes(true); });
     ui->tablaProductos->installEventFilter(this);   // Ctrl+C y Ctrl+V cuando la tabla tiene el foco
 
@@ -623,6 +626,7 @@ void VentanaPrincipal::armarEstilo()
     botonBarra(ui->actionSincronizar, QStringLiteral("sincronizar"));
     botonBarra(ui->actionColumnas, QStringLiteral("columnas"));
     ui->actionPrecios->setIcon(tema::icono(QStringLiteral("etiqueta")));
+    ui->actionRescate->setIcon(tema::icono(QStringLiteral("calendario")));
     ui->actionImportar->setIcon(tema::icono(QStringLiteral("subir")));
     ui->actionExportar->setIcon(tema::icono(QStringLiteral("descargar")));
     ui->actionBackup->setIcon(tema::icono(QStringLiteral("respaldo")));

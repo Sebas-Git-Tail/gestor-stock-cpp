@@ -1274,6 +1274,77 @@ private slots:
         QCOMPARE(pedido(2), QStringList());
     }
 
+    // 2.19.0: cuánto sobraría, cuánta plata hay en juego y a cuánto ofrecerlo
+    void rescatarLoQueVence()
+    {
+        QTemporaryDir dir;
+        const QString ruta = dir.filePath("vence.db");
+        const QDate hoy(2026, 12, 27);
+        Stock s(ruta);
+        const auto sql = [&ruta](const QString& sentencia) {
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "fechas");
+                db.setDatabaseName(ruta);
+                QVERIFY(db.open());
+                QSqlQuery q(db);
+                QVERIFY2(q.exec(sentencia), qPrintable(q.lastError().text()));
+                db.close();
+            }
+            QSqlDatabase::removeDatabase("fechas");
+        };
+        const auto crear = [&](const char* nombre, int cantidad, int faltan, QList<Precio> precios, const QString& ganancia = QString()) {
+            Producto p = producto(QString::fromUtf8(nombre), cantidad, precios);
+            p.vencimiento = hoy.addDays(faltan).toString(Qt::ISODate);
+            if (!ganancia.isEmpty()) p.extra.insert(UUID_COLUMNA_GANANCIA, ganancia);
+            return s.crear(p).id;
+        };
+        const auto lista = [&](int dias) {
+            QStringList l;
+            for (const ProductoPorVencer& p : s.porVencer(dias, hoy))
+                l << QStringLiteral("%1: %2 de %3, %4%5, %6").arg(p.nombre).arg(p.sobran).arg(p.quedan).arg(p.costo).arg(p.costoEstimado ? "~" : "", textoOferta(p));
+            return l;
+        };
+        const qint64 avena = crear("Avena", 20, 10, {{"500 g", 2000}, {"1 kg", 3800}});       // vende 14 en 56 días: 2 en 10
+        crear("Yogur", 3, 5, {{"", 1300}}, "30");
+        crear("Queso", 1, -2, {{"", 5000}}, "30");
+        crear("Miel", 4, 31, {{"", 4000}}, "30");
+        crear("Sin precio", 2, 3, {{"", 0}});
+        crear("Agotado", 0, 3, {{"", 1000}}, "30");
+        crear("Borrado", 2, 3, {{"", 1000}}, "30");
+        QVERIFY(s.eliminar(s.listar("Borrado").first().id).ok);
+        const auto r = s.registrarOperacion(TipoOperacion::Venta, {{avena, 14, "500 g", 2000}});
+        QVERIFY2(r.ok, qPrintable(r.error));
+        sql(QStringLiteral("UPDATE operaciones SET fecha = '%1T10:00:00'").arg(hoy.addDays(-20).toString(Qt::ISODate)));
+        sql(QStringLiteral("UPDATE ajustes_stock SET fecha = '%1T09:00:00'").arg(hoy.addDays(-90).toString(Qt::ISODate)));
+
+        QCOMPARE(lista(30), (QStringList{"Queso: 1 de 1, 3846.15, Ya venció", "Sin precio: 2 de 2, 0, No tiene precio",
+                                         "Yogur: 3 de 3, 1000, $ 1.000 (23 % menos)", "Avena: 4 de 6, 0, Falta saber el costo"}));
+        QCOMPARE(s.porVencer(31, hoy).size(), 5);
+        QCOMPARE(s.porVencer(9, hoy).size(), 3);
+        // Con la ganancia habitual aparece la oferta, solo donde no había otro dato
+        QCOMPARE(s.gananciaHabitual(), 0.0);
+        QVERIFY(s.fijarGananciaHabitual(25).ok);
+        QCOMPARE(s.gananciaHabitual(), 25.0);
+        QCOMPARE(lista(30).last(), QString("Avena: 4 de 6, 1600~, $ 1.800 (10 % menos)"));
+        QCOMPARE(s.porVencer(30, hoy).last().enJuego(), 8000.0);
+        QVERIFY(lista(30).contains("Yogur: 3 de 3, 1000, $ 1.000 (23 % menos)"));
+        // Una compra con el costo vale más que lo habitual
+        QVERIFY(s.registrarOperacion(TipoOperacion::Compra, {{avena, 1, QString(), 1000}}).ok);
+        QVERIFY2(lista(30).last().contains(", 1000, "), qPrintable(lista(30).last()));
+        // Si aumentó, cuenta la última y no el promedio (1250); si después bajó, el promedio (1200), que es más caro
+        sql("UPDATE operaciones SET fecha = '2026-12-20T10:00:00' WHERE tipo = 'compra'");
+        QVERIFY(s.registrarOperacion(TipoOperacion::Compra, {{avena, 1, QString(), 1500}}).ok);
+        QVERIFY2(lista(30).last().contains(", 1500, "), qPrintable(lista(30).last()));
+        sql("UPDATE operaciones SET fecha = '2026-12-21T10:00:00' WHERE tipo = 'compra' AND fecha > '2026-12-20T10:00:00'");
+        QVERIFY(s.registrarOperacion(TipoOperacion::Compra, {{avena, 1, QString(), 1100}}).ok);
+        QVERIFY2(lista(30).last().contains(", 1200, "), qPrintable(lista(30).last()));
+        QVERIFY(s.fijarGananciaHabitual(0).ok);
+        QCOMPARE(s.gananciaHabitual(), 0.0);
+        // Sin la columna de vencimiento no hay nada para mirar
+        QVERIFY(s.eliminarColumna(s.columnaPorClave(CLAVE_VENCIMIENTO)->id).ok);
+        QVERIFY(s.porVencer(90, hoy).isEmpty());
+    }
+
     // 2.17.0: cuánto efectivo tendría que haber. Las horas se corren a mano.
     void cambiarPreciosEnTandaYDeshacer()
     {

@@ -9,6 +9,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.round
 
@@ -245,6 +246,61 @@ fun textoRitmo(vendidas: Int, dias: Int): String {
 fun textoPedido(productos: List<Pair<String, Int>>): String {
     val renglones = productos.filter { it.second > 0 }.map { (nombre, cantidad) -> "• $cantidad × ${nombre.simplificado()}" }
     return if (renglones.isEmpty()) "" else "Hola, te paso el pedido:\n" + renglones.joinToString("\n")
+}
+
+// ------------------------------------------------------------------ rescatar lo que vence
+
+/**
+ * A cuánto ofrecerlo para que se venda antes de vencer: cuanto menos falta, más cerca del costo (la última semana, al costo).
+ * Va redondeado y siempre queda por debajo del precio y nunca por debajo del costo; 0 si no hay forma.
+ */
+fun ofertaSugerida(precio: Double, costo: Double, dias: Int): Double {
+    if (!(costo > 0) || !(precio > costo) || dias < 0) return 0.0
+    val parte = if (dias <= 7) 1.0 else if (dias <= 15) 2.0 / 3.0 else if (dias <= 30) 0.5 else 1.0 / 3.0     // de la ganancia
+    val justo = aCentavos(precio - (precio - costo) * parte)
+    for (paso in listOf(100.0, 50.0, 10.0)) {
+        var oferta = ceil(justo / paso) * paso                // para arriba: así no baja del costo
+        if (oferta >= precio) oferta = (ceil(precio / paso) - 1) * paso
+        if (oferta >= costo) return oferta
+    }
+    return 0.0
+}
+
+/** "Venció el 20/12", "Hoy", "Mañana" o "En 9 días (05/01)". */
+fun textoVence(p: ProductoPorVencer): String {
+    val fecha = p.vence.drop(8).take(2) + "/" + p.vence.drop(5).take(2)
+    return if (p.dias < 0) "Venció el $fecha" else if (p.dias == 0) "Hoy" else if (p.dias == 1) "Mañana" else "En ${p.dias} días ($fecha)"
+}
+
+/** "$ 1.250,50", "$ 1.539 aprox." (para arriba) o vacío. */
+fun textoCosto(p: ProductoPorVencer): String =
+    if (!(p.costo > 0)) "" else if (p.costoEstimado) formatearPrecio(ceil(p.costo)) + " aprox." else formatearPrecio(p.costo)
+
+/** "$ 1.600 (20 % menos)" o por qué no hay oferta. */
+fun textoOferta(p: ProductoPorVencer): String = when {
+    p.dias < 0 -> "Ya venció"
+    p.sobran == 0 -> "Se vende a tiempo"
+    p.oferta > 0 -> "${formatearPrecio(p.oferta)} (${maxOf(1, redondearComoC((p.precio - p.oferta) / p.precio * 100.0).toInt())} % menos)"
+    !(p.precio > 0) -> "No tiene precio"
+    !(p.costo > 0) -> "Falta saber el costo"
+    else -> "No se puede bajar sin perder"
+}
+
+/** Cuánta plata está en juego y cuánta se puede rescatar. */
+fun textoRescate(lista: List<ProductoPorVencer>): String {
+    val (vencidos, porVencer) = lista.partition { it.dias < 0 }
+    val sobran = porVencer.sumOf { it.sobran.toLong() }
+    val enJuego = formatearPrecio(porVencer.sumOf { it.enJuego })
+    val rescate = porVencer.sumOf { it.sobran * it.oferta }
+    val vencidas = vencidos.sumOf { it.quedan.toLong() }
+    val perdido = formatearPrecio(vencidos.sumOf { it.enJuego })
+    val partes = mutableListOf<String>()
+    if (sobran > 0) partes += if (sobran == 1L) "Al ritmo de ahora quedaría 1 sin vender: hay $enJuego en juego."
+        else "Al ritmo de ahora quedarían $sobran sin vender: hay $enJuego en juego."
+    else if (porVencer.isNotEmpty()) partes += "Al ritmo de ahora se vende todo antes de que venza."
+    if (rescate > 0) partes += "Con las ofertas se pueden rescatar ${formatearPrecio(rescate)}."
+    if (vencidas > 0) partes += if (vencidas == 1L) "Ya venció 1, que valía $perdido." else "Ya vencieron $vencidas, que valían $perdido."
+    return partes.joinToString(" ").replace("$ ", "$\u00A0")                       // «$» y el número, en el mismo renglón
 }
 
 // ------------------------------------------------------------------ cambiar precios
